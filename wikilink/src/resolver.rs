@@ -1,0 +1,378 @@
+//! The shared resolver: turns a link (`slug` or `slug#heading`) into the page's title and text and the
+//! pages that link to it. One resolver for every caller; callers use the command line (`src/cli.rs`).
+//!
+//! Pages live under one folder per kind (`Roots`). A page id is `<kind>/<path under that kind's folder>`
+//! with `/` separators, and it is what the registry stores for a slug. Pages are the `.md` files below a
+//! root, except inside folders whose name starts with a dot; symbolic links are not followed.
+
+use crate::{parse_links, Kind, Registry, Slug, Target};
+use std::fmt::Write as _;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+/// The folder of each kind that holds its pages.
+#[derive(Clone, Debug, Default)]
+pub struct Roots {
+    roots: Vec<(Kind, PathBuf)>,
+}
+
+impl Roots {
+    pub fn new() -> Roots {
+        Roots::default()
+    }
+
+    /// Adds (or replaces) the folder of `kind`.
+    pub fn add(&mut self, kind: Kind, dir: PathBuf) {
+        self.roots.retain(|(k, _)| *k != kind);
+        self.roots.push((kind, dir));
+    }
+
+    pub fn dir(&self, kind: Kind) -> Option<&Path> {
+        self.roots.iter().find(|(k, _)| *k == kind).map(|(_, d)| d.as_path())
+    }
+}
+
+/// The file of a page id, or None when the id names a kind that has no folder or is not `<kind>/<path>`.
+pub fn page_path(roots: &Roots, page: &str) -> Option<PathBuf> {
+    let (kind_name, rest) = page.split_once('/')?;
+    let dir = roots.dir(Kind::from_prefix(kind_name)?)?;
+    if rest.is_empty() || rest.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
+        return None;
+    }
+    Some(dir.join(rest))
+}
+
+/// The page's title: `title:` in a leading `---` block, else the first `# ` heading, else the file name without `.md`.
+pub fn title_of(text: &str, file_stem: &str) -> String {
+    let mut lines = text.lines();
+    let mut body = text;
+    if text.starts_with("---") {
+        let mut offset = 0;
+        for (i, line) in text.lines().enumerate() {
+            offset += line.len() + 1;
+            if i == 0 {
+                if line.trim_end() != "---" {
+                    break;
+                }
+                continue;
+            }
+            if line.trim_end() == "---" {
+                body = text.get(offset..).unwrap_or("");
+                break;
+            }
+            if let Some(v) = line.strip_prefix("title:") {
+                let t = v.trim().trim_matches('"').trim_matches('\'').trim();
+                if !t.is_empty() {
+                    return t.to_string();
+                }
+            }
+        }
+        lines = body.lines();
+    }
+    for line in lines {
+        if let Some(h) = line.strip_prefix("# ") {
+            let t = h.trim();
+            if !t.is_empty() {
+                return t.to_string();
+            }
+        }
+    }
+    file_stem.to_string()
+}
+
+fn heading_level(line: &str) -> Option<(usize, &str)> {
+    let hashes = line.chars().take_while(|c| *c == '#').count();
+    if hashes == 0 || hashes > 6 {
+        return None;
+    }
+    let rest = &line[hashes..];
+    if !rest.starts_with(' ') {
+        return None;
+    }
+    Some((hashes, rest.trim()))
+}
+
+/// The part of `text` under the heading named `heading` (case ignored): the heading line down to the next
+/// heading of the same or a higher level. None when the text has no such heading.
+pub fn section(text: &str, heading: &str) -> Option<String> {
+    let want = heading.trim().to_lowercase();
+    let mut out: Option<(usize, Vec<&str>)> = None;
+    for line in text.lines() {
+        match (&mut out, heading_level(line)) {
+            (None, Some((level, name))) if name.to_lowercase() == want => out = Some((level, vec![line])),
+            (Some((level, _)), Some((l, _))) if l <= *level => break,
+            (Some((_, lines)), _) => lines.push(line),
+            _ => {}
+        }
+    }
+    out.map(|(_, lines)| lines.join("\n"))
+}
+
+/// One page found under a root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageFile {
+    pub id: String,
+    pub kind: Kind,
+    pub path: PathBuf,
+}
+
+fn walk(kind: Kind, root: &Path, dir: &Path, rel: &str, pages: &mut Vec<PageFile>, unreadable: &mut Vec<String>) {
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => {
+            unreadable.push(dir.display().to_string());
+            return;
+        }
+    };
+    let mut names: Vec<(String, std::fs::FileType)> = Vec::new();
+    for entry in entries.flatten() {
+        if let (Some(name), Ok(ft)) = (entry.file_name().to_str().map(str::to_string), entry.file_type()) {
+            names.push((name, ft));
+        }
+    }
+    names.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, ft) in names {
+        if name.starts_with('.') {
+            continue;
+        }
+        let child_rel = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+        if ft.is_dir() {
+            walk(kind, root, &dir.join(&name), &child_rel, pages, unreadable);
+        } else if ft.is_file() && name.ends_with(".md") {
+            pages.push(PageFile { id: format!("{}/{}", kind.prefix(), child_rel), kind, path: dir.join(&name) });
+        }
+    }
+}
+
+/// Every page under every root, in a stable order, and the folders that could not be read.
+pub fn scan_pages(roots: &Roots) -> (Vec<PageFile>, Vec<String>) {
+    let mut pages = Vec::new();
+    let mut unreadable = Vec::new();
+    let mut ordered: Vec<&(Kind, PathBuf)> = roots.roots.iter().collect();
+    ordered.sort_by_key(|(k, _)| *k);
+    for (kind, root) in ordered {
+        walk(*kind, root, root, "", &mut pages, &mut unreadable);
+    }
+    (pages, unreadable)
+}
+
+/// One page that links to the target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Backlink {
+    pub page: String,
+    pub slug: Option<String>,
+    pub kind: String,
+    pub line: usize,
+}
+
+fn line_of(text: &str, offset: usize) -> usize {
+    text[..offset].bytes().filter(|b| *b == b'\n').count() + 1
+}
+
+/// Every link, in any page under the roots, that names `target` (or one of its aliases). A page's links to
+/// itself and the old bare `[[note-name]]` form are not counted. Returns the links and the unreadable folders and files.
+pub fn backlinks(reg: &Registry, roots: &Roots, target: &Slug) -> (Vec<Backlink>, Vec<String>) {
+    let canon = match reg.canonical(target) {
+        Some(c) => c,
+        None => return (Vec::new(), Vec::new()),
+    };
+    let own_page = reg.page_of(&canon).map(str::to_string);
+    let (pages, mut unreadable) = scan_pages(roots);
+    let mut found = Vec::new();
+    for page in pages {
+        if Some(&page.id) == own_page.as_ref() {
+            continue;
+        }
+        let bytes = match fs::read(&page.path) {
+            Ok(b) => b,
+            Err(_) => {
+                unreadable.push(page.path.display().to_string());
+                continue;
+            }
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        for link in parse_links(&text) {
+            if let Target::Slug(s) = &link.target {
+                if reg.canonical(s).as_ref() == Some(&canon) {
+                    found.push(Backlink {
+                        page: page.id.clone(),
+                        slug: reg.slug_of(&page.id).map(|s| s.as_str().to_string()),
+                        kind: page.kind.prefix().to_string(),
+                        line: line_of(&text, link.start),
+                    });
+                }
+            }
+        }
+    }
+    (found, unreadable)
+}
+
+/// Why a link could not be resolved. `code()` is the short stable name callers read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResolveError {
+    /// The text is not a slug (or `slug#heading`).
+    BadLink(String),
+    /// No page or alias has this slug.
+    UnknownSlug(String),
+    /// The slug's kind has no folder configured.
+    NoRootForKind(String),
+    /// The registry names a page whose file is not there.
+    PageMissing { slug: String, path: String },
+    /// The page's file exists but could not be read.
+    Unreadable { path: String, detail: String },
+    /// The page has no such heading.
+    HeadingMissing { slug: String, heading: String },
+}
+
+impl ResolveError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            ResolveError::BadLink(_) => "bad-link",
+            ResolveError::UnknownSlug(_) => "unknown-slug",
+            ResolveError::NoRootForKind(_) => "no-root-for-kind",
+            ResolveError::PageMissing { .. } => "page-missing",
+            ResolveError::Unreadable { .. } => "page-unreadable",
+            ResolveError::HeadingMissing { .. } => "heading-missing",
+        }
+    }
+
+    /// 2 for what a caller must fix (bad input, a folder not configured), 1 for a page that is not there to read.
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            ResolveError::BadLink(_) | ResolveError::NoRootForKind(_) => 2,
+            _ => 1,
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        let detail = match self {
+            ResolveError::BadLink(t) => format!("\"link\":{}", json_str(t)),
+            ResolveError::UnknownSlug(s) => format!("\"slug\":{}", json_str(s)),
+            ResolveError::NoRootForKind(k) => format!("\"kind\":{}", json_str(k)),
+            ResolveError::PageMissing { slug, path } => format!("\"slug\":{},\"path\":{}", json_str(slug), json_str(path)),
+            ResolveError::Unreadable { path, detail } => format!("\"path\":{},\"detail\":{}", json_str(path), json_str(detail)),
+            ResolveError::HeadingMissing { slug, heading } => format!("\"slug\":{},\"heading\":{}", json_str(slug), json_str(heading)),
+        };
+        format!("{{\"ok\":false,\"error\":{},{}}}", json_str(self.code()), detail)
+    }
+}
+
+/// A resolved link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolved {
+    /// The canonical slug (the alias is followed).
+    pub slug: String,
+    /// What was asked for, as written.
+    pub requested: String,
+    pub alias: bool,
+    pub page: String,
+    pub path: String,
+    pub title: String,
+    pub heading: Option<String>,
+    pub text: String,
+    pub backlinks: Vec<Backlink>,
+    /// Folders and files that could not be read while looking for backlinks.
+    pub unreadable: Vec<String>,
+}
+
+/// Resolves `link` (`slug` or `slug#heading`): the page's title, its text (the whole page, or the section under
+/// the heading) and the pages that link to it.
+pub fn resolve(reg: &Registry, roots: &Roots, link: &str) -> Result<Resolved, ResolveError> {
+    let (slug_text, heading) = match link.split_once('#') {
+        Some((s, h)) if !h.trim().is_empty() => (s, Some(h.trim().to_string())),
+        Some((s, _)) => (s, None),
+        None => (link, None),
+    };
+    let slug = Slug::parse(slug_text.trim()).map_err(|_| ResolveError::BadLink(link.to_string()))?;
+    let canon = reg.canonical(&slug).ok_or_else(|| ResolveError::UnknownSlug(slug.as_str().to_string()))?;
+    let page = reg.page_of(&canon).ok_or_else(|| ResolveError::UnknownSlug(slug.as_str().to_string()))?.to_string();
+    let path = page_path(roots, &page).ok_or_else(|| ResolveError::NoRootForKind(canon.kind().prefix().to_string()))?;
+    let bytes = fs::read(&path).map_err(|e| {
+        if e.kind() == ErrorKind::NotFound {
+            ResolveError::PageMissing { slug: canon.as_str().to_string(), path: path.display().to_string() }
+        } else {
+            ResolveError::Unreadable { path: path.display().to_string(), detail: e.to_string() }
+        }
+    })?;
+    let full = String::from_utf8_lossy(&bytes).into_owned();
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let title = title_of(&full, stem);
+    let text = match &heading {
+        Some(h) => section(&full, h).ok_or_else(|| ResolveError::HeadingMissing { slug: canon.as_str().to_string(), heading: h.clone() })?,
+        None => full,
+    };
+    let (backlinks, unreadable) = backlinks(reg, roots, &canon);
+    Ok(Resolved {
+        slug: canon.as_str().to_string(),
+        requested: slug.as_str().to_string(),
+        alias: canon != slug,
+        page,
+        path: path.display().to_string(),
+        title,
+        heading,
+        text,
+        backlinks,
+        unreadable,
+    })
+}
+
+/// `s` as a JSON string with the quotes.
+pub fn json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+impl Backlink {
+    pub fn to_json(&self) -> String {
+        let slug = match &self.slug {
+            Some(s) => json_str(s),
+            None => "null".to_string(),
+        };
+        format!("{{\"page\":{},\"slug\":{},\"kind\":{},\"line\":{}}}", json_str(&self.page), slug, json_str(&self.kind), self.line)
+    }
+}
+
+fn list_json(items: &[String]) -> String {
+    format!("[{}]", items.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(","))
+}
+
+impl Resolved {
+    /// One JSON object on one line. `with_text` false leaves the page text out.
+    pub fn to_json(&self, with_text: bool) -> String {
+        let heading = match &self.heading {
+            Some(h) => json_str(h),
+            None => "null".to_string(),
+        };
+        let text = if with_text { format!(",\"text\":{}", json_str(&self.text)) } else { String::new() };
+        let backlinks = self.backlinks.iter().map(Backlink::to_json).collect::<Vec<_>>().join(",");
+        format!(
+            "{{\"ok\":true,\"slug\":{},\"requested\":{},\"alias\":{},\"page\":{},\"path\":{},\"title\":{},\"heading\":{}{},\"backlinks\":[{}],\"unreadable\":{}}}",
+            json_str(&self.slug),
+            json_str(&self.requested),
+            self.alias,
+            json_str(&self.page),
+            json_str(&self.path),
+            json_str(&self.title),
+            heading,
+            text,
+            backlinks,
+            list_json(&self.unreadable)
+        )
+    }
+}
