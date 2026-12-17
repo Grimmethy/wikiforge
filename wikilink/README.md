@@ -18,3 +18,10 @@ wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks <slug>
 - The old bare form `[[note-name]]` is resolved too: `resolve Some Note` finds the registered page whose file name is that (case ignored, spaces as hyphens). The memory kind is searched first; if it has a page of that name only those count, otherwise every kind is searched. More than one page is `ambiguous` (exit 1, the candidates listed with slug and page); none is `unknown-name` (exit 1). Pages with no slug in the registry are not candidates. A bare link that names exactly one page also counts as a backlink. Empty text or text with a bracket or pipe is `bad-link` (exit 2).
 
 Tests: `cargo test --offline` (no dependencies).
+
+## vault-safety and vault-status
+
+`wikilink vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] [--git-name <name> --git-email <email>]` makes a dated copy of the vault folder in the copy folder (`<vault name>-<date>`, then `-2`, `-3` ... when that name is taken: an existing copy is never reused, changed or deleted), checks that the copy has the same number of files and bytes (symbolic links are listed under `skipped`, not followed), and only then puts the vault under git (`git init` and a first commit of everything in it). A vault that already has a `.git` folder is left as it is (`"git":"already"`). The vault's own files are not changed. If the copy cannot be completed nothing else runs: exit 1 with `copy-failed` or `copy-incomplete` and no git step, so no rewrite can start on a vault with no copy. A copy folder that is the vault or inside it is refused (`copy-inside-vault`, exit 2), as are a bad date and a missing vault. The date defaults to today in UTC. No registry is needed.
+
+`wikilink vault-status --vault <folder> --copy-root <folder>` prints the copies found (folder and date, oldest first), the date of the last one and whether the vault is under git, for a status card.
+
