@@ -28,6 +28,10 @@ impl Roots {
         self.roots.push((kind, dir));
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.roots.is_empty()
+    }
+
     pub fn dir(&self, kind: Kind) -> Option<&Path> {
         self.roots.iter().find(|(k, _)| *k == kind).map(|(_, d)| d.as_path())
     }

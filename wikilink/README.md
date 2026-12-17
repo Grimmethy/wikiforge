@@ -29,3 +29,7 @@ Tests: `cargo test --offline` (no dependencies).
 
 `wikilink vault-status --vault <folder> --copy-root <folder>` prints the copies found (folder and date, oldest first), the date of the last one and whether the vault is under git, for a status card.
 
+## registry-build
+
+`wikilink --root <kind>=<folder> [--root ...] [--registry <earlier file>] --out <file> registry-build` gives every page under the folders one unique slug and saves the registry (the file `resolve`, `backlinks` and `validate` read with `--registry`). The slug is made from the page's path: `skill/feature-manager/SKILL.md` is `skill/feature-manager`; a last part named `SKILL`, `README` or `index` that has a folder is left out. Two pages that want one slug: the first met (kinds in their usual order, paths sorted) keeps it and the later one gets `-2`, `-3`, and so on, listed under `numbered`. `--registry` is the earlier registry: a page that already has a slug keeps it, and an alias stays. A page the earlier registry knows that is no longer on disk stays in the registry and is listed under `gone` (nothing is dropped; the validator then reports its links as dangling). A page whose name cannot make a slug is listed under `skipped`; a folder that cannot be read is listed under `unchecked`, and the pages it held before are not called gone. The file is written through a temporary file next to it and renamed, so a reader never sees half a registry. Exit 0 once it ran, 1 when the file cannot be written, 2 for a wrong call (no `--out`, no `--root`, an earlier registry that is missing or invalid).
+
