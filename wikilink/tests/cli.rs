@@ -89,7 +89,7 @@ fn unknown_slug_exits_1_with_the_error_code() {
 #[test]
 fn a_bad_link_and_a_missing_root_exit_2() {
     let (_t, p) = setup();
-    let (code, out) = run(&with(&p, &["resolve", "Not A Slug"]));
+    let (code, out) = run(&with(&p, &["resolve", "a|b"]));
     assert_eq!(code, 2);
     assert!(out.contains("bad-link"));
     let (code, out) = run(&with(&p, &["backlinks", "Not A Slug"]));

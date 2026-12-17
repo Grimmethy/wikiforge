@@ -167,7 +167,7 @@ fn unknown_slug_bad_link_and_missing_root_are_different_errors() {
     let e = resolve(&reg, &roots, "vault/nothing").unwrap_err();
     assert_eq!(e, ResolveError::UnknownSlug("vault/nothing".into()));
     assert_eq!(e.exit_code(), 1);
-    let e = resolve(&reg, &roots, "Not A Slug").unwrap_err();
+    let e = resolve(&reg, &roots, "a|b").unwrap_err();
     assert_eq!(e.code(), "bad-link");
     assert_eq!(e.exit_code(), 2);
     let mut reg2 = Registry::new();
