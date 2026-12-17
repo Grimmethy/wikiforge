@@ -12,10 +12,11 @@
 use crate::resolver::{backlinks, json_str, resolve, ResolveError, Roots};
 use crate::validate::validate;
 use crate::{Kind, Registry, Slug};
+use crate::vault;
 use std::fs;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] resolve <slug[#heading]> | backlinks <slug> | validate";
+const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] resolve <slug[#heading]> | backlinks <slug> | validate | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder>";
 
 fn fail(code: i32, error: &str, detail: &str) -> (i32, String) {
     (code, format!("{{\"ok\":false,\"error\":{},\"detail\":{}}}", json_str(error), json_str(detail)))
@@ -26,10 +27,15 @@ struct Options {
     roots: Roots,
     no_text: bool,
     words: Vec<String>,
+    vault: Option<PathBuf>,
+    copy_root: Option<PathBuf>,
+    date: Option<String>,
+    git_name: Option<String>,
+    git_email: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<Options, (i32, String)> {
-    let mut o = Options { registry: None, roots: Roots::new(), no_text: false, words: Vec::new() };
+    let mut o = Options { registry: None, roots: Roots::new(), no_text: false, words: Vec::new(), vault: None, copy_root: None, date: None, git_name: None, git_email: None };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -46,6 +52,17 @@ fn parse(args: &[String]) -> Result<Options, (i32, String)> {
                 o.roots.add(kind, PathBuf::from(dir));
             }
             "--no-text" => o.no_text = true,
+            flag @ ("--vault" | "--copy-root" | "--date" | "--git-name" | "--git-email") => {
+                i += 1;
+                let v = args.get(i).ok_or_else(|| fail(2, "usage", &format!("{flag} needs a value")))?.clone();
+                match flag {
+                    "--vault" => o.vault = Some(PathBuf::from(v)),
+                    "--copy-root" => o.copy_root = Some(PathBuf::from(v)),
+                    "--date" => o.date = Some(v),
+                    "--git-name" => o.git_name = Some(v),
+                    _ => o.git_email = Some(v),
+                }
+            }
             word if word.starts_with("--") => return Err(fail(2, "usage", &format!("{word} is not an option; {USAGE}"))),
             word => o.words.push(word.to_string()),
         }
@@ -68,6 +85,9 @@ pub fn run(args: &[String]) -> (i32, String) {
 
 fn run_checked(args: &[String]) -> Result<(i32, String), (i32, String)> {
     let o = parse(args)?;
+    if matches!(o.words.as_slice(), [c] if c == "vault-safety" || c == "vault-status") {
+        return run_vault(&o);
+    }
     let registry = o.registry.as_ref().ok_or_else(|| fail(2, "usage", &format!("--registry is required; {USAGE}")))?;
     let (command, arg) = match o.words.as_slice() {
         [c] if c == "validate" => ("validate", ""),
@@ -96,5 +116,21 @@ fn run_checked(args: &[String]) -> Result<(i32, String), (i32, String)> {
             Ok((0, format!("{{\"ok\":true,\"slug\":{},\"backlinks\":[{}],\"unreadable\":[{}]}}", json_str(canon.as_str()), list, bad)))
         }
         other => Err(fail(2, "usage", &format!("{other} is not a command; {USAGE}"))),
+    }
+}
+
+/// `vault-safety` and `vault-status`: they need no registry, only the vault folder and the folder the copies go in.
+fn run_vault(o: &Options) -> Result<(i32, String), (i32, String)> {
+    let vault = o.vault.as_ref().ok_or_else(|| fail(2, "usage", "--vault <folder> is required"))?;
+    let copy_root = o.copy_root.as_ref().ok_or_else(|| fail(2, "usage", "--copy-root <folder> is required"))?;
+    if o.words[0] == "vault-status" {
+        return Ok((0, vault::status(vault, copy_root).to_json()));
+    }
+    let date = o.date.clone().unwrap_or_else(vault::today_utc);
+    let name = o.git_name.clone().unwrap_or_else(|| "wikilink".to_string());
+    let email = o.git_email.clone().unwrap_or_else(|| "wikilink@localhost".to_string());
+    match vault::secure(vault, copy_root, &date, &name, &email) {
+        Ok(outcome) => Ok((0, outcome.to_json())),
+        Err(e) => Ok((e.exit_code(), e.to_json())),
     }
 }

@@ -22,3 +22,10 @@ Tests: `cargo test --offline` (no dependencies).
 ## validate
 
 `wikilink --registry <file> --root <kind>=<folder> ... validate` reads every page under the folders and sorts each link: `resolved`; `dangling` (a slug that names no registered page or alias, reason `unknown-slug`, or whose page file is gone, reason `page-missing`); `ambiguous` (a bare note-name that more than one page is named, with the candidates); `unresolved` (a bare note-name no page is named). One JSON line with the counts, each group's links (page, line, link as written) and `unchecked`, the folders and files that could not be read. It only reports and always exits 0 once it ran (2 for a wrong call or setup). A caller keeps the time of each run, so it can show how long a folder has been unchecked.
+
+## vault-safety and vault-status
+
+`wikilink vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] [--git-name <name> --git-email <email>]` makes a dated copy of the vault folder in the copy folder (`<vault name>-<date>`, then `-2`, `-3` ... when that name is taken: an existing copy is never reused, changed or deleted), checks that the copy has the same number of files and bytes (symbolic links are listed under `skipped`, not followed), and only then puts the vault under git (`git init` and a first commit of everything in it). A vault that already has a `.git` folder is left as it is (`"git":"already"`). The vault's own files are not changed. If the copy cannot be completed nothing else runs: exit 1 with `copy-failed` or `copy-incomplete` and no git step, so no rewrite can start on a vault with no copy. A copy folder that is the vault or inside it is refused (`copy-inside-vault`, exit 2), as are a bad date and a missing vault. The date defaults to today in UTC. No registry is needed.
+
+`wikilink vault-status --vault <folder> --copy-root <folder>` prints the copies found (folder and date, oldest first), the date of the last one and whether the vault is under git, for a status card.
+
