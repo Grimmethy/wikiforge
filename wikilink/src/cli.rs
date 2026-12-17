@@ -12,12 +12,14 @@
 use crate::resolver::{backlinks, json_str, resolve, ResolveError, Roots};
 use crate::validate::validate;
 use crate::{Kind, Registry, Slug};
+use crate::migrate;
+use crate::propose::propose;
 use crate::registry_build;
 use crate::vault;
 use std::fs;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] resolve <slug[#heading]> | backlinks <slug> | validate | registry-build --out <file> [--registry <earlier file>] | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder>";
+const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] resolve <slug[#heading]> | backlinks <slug> | validate | propose [--batches <folder> --ledger <file>] | review|approve|change|apply|restore --batch <id> | auto-apply | status | registry-build --out <file> [--registry <earlier file>] | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder>";
 
 fn fail(code: i32, error: &str, detail: &str) -> (i32, String) {
     (code, format!("{{\"ok\":false,\"error\":{},\"detail\":{}}}", json_str(error), json_str(detail)))
@@ -29,6 +31,10 @@ struct Options {
     no_text: bool,
     words: Vec<String>,
     out: Option<PathBuf>,
+    batches: Option<PathBuf>,
+    ledger: Option<PathBuf>,
+    batch: Option<String>,
+    note: Option<String>,
     vault: Option<PathBuf>,
     copy_root: Option<PathBuf>,
     date: Option<String>,
@@ -37,7 +43,7 @@ struct Options {
 }
 
 fn parse(args: &[String]) -> Result<Options, (i32, String)> {
-    let mut o = Options { registry: None, roots: Roots::new(), no_text: false, words: Vec::new(), out: None, vault: None, copy_root: None, date: None, git_name: None, git_email: None };
+    let mut o = Options { registry: None, roots: Roots::new(), no_text: false, words: Vec::new(), out: None, batches: None, ledger: None, batch: None, note: None, vault: None, copy_root: None, date: None, git_name: None, git_email: None };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -54,10 +60,14 @@ fn parse(args: &[String]) -> Result<Options, (i32, String)> {
                 o.roots.add(kind, PathBuf::from(dir));
             }
             "--no-text" => o.no_text = true,
-            flag @ ("--out" | "--vault" | "--copy-root" | "--date" | "--git-name" | "--git-email") => {
+            flag @ ("--batches" | "--ledger" | "--batch" | "--note" | "--out" | "--vault" | "--copy-root" | "--date" | "--git-name" | "--git-email") => {
                 i += 1;
                 let v = args.get(i).ok_or_else(|| fail(2, "usage", &format!("{flag} needs a value")))?.clone();
                 match flag {
+                    "--batches" => o.batches = Some(PathBuf::from(v)),
+                    "--ledger" => o.ledger = Some(PathBuf::from(v)),
+                    "--batch" => o.batch = Some(v),
+                    "--note" => o.note = Some(v),
                     "--out" => o.out = Some(PathBuf::from(v)),
                     "--vault" => o.vault = Some(PathBuf::from(v)),
                     "--copy-root" => o.copy_root = Some(PathBuf::from(v)),
@@ -91,18 +101,22 @@ fn run_checked(args: &[String]) -> Result<(i32, String), (i32, String)> {
     if matches!(o.words.as_slice(), [c] if c == "vault-safety" || c == "vault-status") {
         return run_vault(&o);
     }
+    if matches!(o.words.as_slice(), [c] if matches!(c.as_str(), "review" | "approve" | "change" | "apply" | "restore" | "auto-apply" | "status")) {
+        return run_migrate(&o);
+    }
     if matches!(o.words.as_slice(), [c] if c == "registry-build") {
         return run_registry_build(&o);
     }
     let registry = o.registry.as_ref().ok_or_else(|| fail(2, "usage", &format!("--registry is required; {USAGE}")))?;
     let (command, arg) = match o.words.as_slice() {
-        [c] if c == "validate" => ("validate", ""),
-        [c, a] if c != "validate" => (c.as_str(), a.as_str()),
+        [c] if c == "validate" || c == "propose" => (c.as_str(), ""),
+        [c, a] if c != "validate" && c != "propose" => (c.as_str(), a.as_str()),
         _ => return Err(fail(2, "usage", USAGE)),
     };
     let reg = load_registry(registry)?;
     match command {
         "validate" => Ok((0, validate(&reg, &o.roots).to_json())),
+        "propose" => run_propose(&o, &reg),
         "resolve" => match resolve(&reg, &o.roots, arg) {
             Ok(r) => Ok((0, r.to_json(!o.no_text))),
             Err(e) => Ok((e.exit_code(), e.to_json())),
@@ -154,4 +168,82 @@ fn run_registry_build(o: &Options) -> Result<(i32, String), (i32, String)> {
     let built = registry_build::build(&o.roots, earlier.as_ref());
     registry_build::save(&built.registry, out).map_err(|e| fail(1, "write-failed", &format!("{}: {}", out.display(), e)))?;
     Ok((0, built.to_json(&out.display().to_string())))
+}
+
+fn migrate_err(e: migrate::MigrateError) -> (i32, String) {
+    (e.exit_code(), e.to_json())
+}
+
+/// `propose`: the proposals. With `--batches` and `--ledger` the ones that have a slug are also saved as batches (one per basis) and logged.
+fn run_propose(o: &Options, reg: &Registry) -> Result<(i32, String), (i32, String)> {
+    let proposals = propose(reg, &o.roots);
+    let mut json = proposals.to_json();
+    match (&o.batches, &o.ledger) {
+        (Some(folder), Some(ledger)) => {
+            let (events, _) = migrate::read_events(ledger);
+            let (batches, rest) = migrate::make_batches(&proposals, &events);
+            let now = migrate::now_secs();
+            for b in &batches {
+                migrate::save_batch(folder, b).map_err(migrate_err)?;
+                migrate::append_event(ledger, &migrate::Event { at: now, event: "proposed".into(), batch: b.id.clone(), basis: b.basis.clone(), detail: format!("{} links", b.proposals.len()) }).map_err(migrate_err)?;
+            }
+            let ids: Vec<String> = batches.iter().map(|b| format!("{{\"id\":{},\"basis\":{},\"links\":{}}}", json_str(&b.id), json_str(&b.basis), b.proposals.len())).collect();
+            json.pop();
+            json.push_str(&format!(",\"batches\":[{}],\"needs_a_person\":{}}}", ids.join(","), rest.len()));
+        }
+        (None, None) => {}
+        _ => return Err(fail(2, "usage", "--batches and --ledger go together")),
+    }
+    Ok((0, json))
+}
+
+/// The commands that work on saved batches: they need `--batches` and `--ledger` and no registry.
+fn run_migrate(o: &Options) -> Result<(i32, String), (i32, String)> {
+    let cmd = o.words[0].as_str();
+    let ledger = o.ledger.as_ref().ok_or_else(|| fail(2, "usage", "--ledger <file> is required"))?;
+    if cmd == "status" {
+        let (events, bad) = migrate::read_events(ledger);
+        return Ok((0, migrate::status_json(&events, bad)));
+    }
+    let folder = o.batches.as_ref().ok_or_else(|| fail(2, "usage", "--batches <folder> is required"))?;
+    let now = migrate::now_secs();
+    if cmd == "auto-apply" {
+        let copy_root = o.copy_root.as_ref().ok_or_else(|| fail(2, "usage", "--copy-root <folder> is required"))?;
+        let (events, _) = migrate::read_events(ledger);
+        let mut done = Vec::new();
+        for id in migrate::due_batches(folder, &events) {
+            let a = migrate::apply(&o.roots, folder, ledger, copy_root, &id, now).map_err(migrate_err)?;
+            done.push(format!("{{\"batch\":{},\"links\":{},\"pages\":{},\"copy\":{}}}", json_str(&id), a.links, a.pages, json_str(&a.copy)));
+        }
+        return Ok((0, format!("{{\"ok\":true,\"applied\":[{}]}}", done.join(","))));
+    }
+    let id = o.batch.as_ref().ok_or_else(|| fail(2, "usage", "--batch <id> is required"))?;
+    let batch = migrate::load_batch(folder, id).map_err(migrate_err)?;
+    match cmd {
+        "review" => Ok((0, format!("{{\"ok\":true,\"batch\":{}}}", batch.to_json()))),
+        "approve" | "change" => {
+            let (events, _) = migrate::read_events(ledger);
+            if !events.iter().any(|e| e.event == "proposed" && e.batch == *id) {
+                return Err(migrate_err(migrate::MigrateError::BatchMissing(format!("batch {id} is not in the ledger"))));
+            }
+            let (event, detail) = if cmd == "approve" { ("approved", String::new()) } else { ("changed", o.note.clone().unwrap_or_default()) };
+            migrate::append_event(ledger, &migrate::Event { at: now, event: event.into(), batch: id.clone(), basis: batch.basis.clone(), detail }).map_err(migrate_err)?;
+            let (events, _) = migrate::read_events(ledger);
+            let n = migrate::clean_counts(&events).get(&batch.basis).copied().unwrap_or(0);
+            Ok((0, format!("{{\"ok\":true,\"batch\":{},\"event\":{},\"clean_in_a_row\":{}}}", json_str(id), json_str(event), n)))
+        }
+        "apply" | "restore" => {
+            let copy_root = o.copy_root.as_ref().ok_or_else(|| fail(2, "usage", "--copy-root <folder> is required"))?;
+            if cmd == "apply" {
+                let a = migrate::apply(&o.roots, folder, ledger, copy_root, id, now).map_err(migrate_err)?;
+                let stale: Vec<String> = a.stale.iter().map(|(p, l)| format!("{{\"page\":{},\"line\":{}}}", json_str(p), l)).collect();
+                Ok((0, format!("{{\"ok\":true,\"batch\":{},\"links\":{},\"pages\":{},\"stale\":[{}],\"copy\":{}}}", json_str(id), a.links, a.pages, stale.join(","), json_str(&a.copy))))
+            } else {
+                let r = migrate::restore(&o.roots, folder, ledger, copy_root, id, now).map_err(migrate_err)?;
+                let since: Vec<String> = r.changed_since.iter().map(|p| json_str(p)).collect();
+                Ok((0, format!("{{\"ok\":true,\"batch\":{},\"pages\":{},\"changed_since\":[{}]}}", json_str(id), r.pages, since.join(","))))
+            }
+        }
+        _ => Err(fail(2, "usage", USAGE)),
+    }
 }
