@@ -18,3 +18,7 @@ wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks <slug>
 - The old bare form `[[note-name]]` is resolved too: `resolve Some Note` finds the registered page whose file name is that (case ignored, spaces as hyphens). The memory kind is searched first; if it has a page of that name only those count, otherwise every kind is searched. More than one page is `ambiguous` (exit 1, the candidates listed with slug and page); none is `unknown-name` (exit 1). Pages with no slug in the registry are not candidates. A bare link that names exactly one page also counts as a backlink. Empty text or text with a bracket or pipe is `bad-link` (exit 2).
 
 Tests: `cargo test --offline` (no dependencies).
+
+## validate
+
+`wikilink --registry <file> --root <kind>=<folder> ... validate` reads every page under the folders and sorts each link: `resolved`; `dangling` (a slug that names no registered page or alias, reason `unknown-slug`, or whose page file is gone, reason `page-missing`); `ambiguous` (a bare note-name that more than one page is named, with the candidates); `unresolved` (a bare note-name no page is named). One JSON line with the counts, each group's links (page, line, link as written) and `unchecked`, the folders and files that could not be read. It only reports and always exits 0 once it ran (2 for a wrong call or setup). A caller keeps the time of each run, so it can show how long a folder has been unchecked.

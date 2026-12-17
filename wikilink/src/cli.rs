@@ -3,17 +3,19 @@
 //!
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] resolve <slug[#heading]>
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks <slug>
+//!   wikilink --registry <file> --root <kind>=<folder> [--root ...] validate
 //!
 //! Exit 0: answered, `"ok":true`. Exit 1: the link is well formed but there is nothing to read (unknown slug,
 //! page file missing or unreadable, heading missing). Exit 2: the call is wrong or the setup is (usage, a kind
 //! with no folder, registry unreadable or invalid). Every failure prints `{"ok":false,"error":<code>,...}`.
 
 use crate::resolver::{backlinks, json_str, resolve, ResolveError, Roots};
+use crate::validate::validate;
 use crate::{Kind, Registry, Slug};
 use std::fs;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] resolve <slug[#heading]> | backlinks <slug>";
+const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] resolve <slug[#heading]> | backlinks <slug> | validate";
 
 fn fail(code: i32, error: &str, detail: &str) -> (i32, String) {
     (code, format!("{{\"ok\":false,\"error\":{},\"detail\":{}}}", json_str(error), json_str(detail)))
@@ -68,11 +70,13 @@ fn run_checked(args: &[String]) -> Result<(i32, String), (i32, String)> {
     let o = parse(args)?;
     let registry = o.registry.as_ref().ok_or_else(|| fail(2, "usage", &format!("--registry is required; {USAGE}")))?;
     let (command, arg) = match o.words.as_slice() {
-        [c, a] => (c.as_str(), a.as_str()),
+        [c] if c == "validate" => ("validate", ""),
+        [c, a] if c != "validate" => (c.as_str(), a.as_str()),
         _ => return Err(fail(2, "usage", USAGE)),
     };
     let reg = load_registry(registry)?;
     match command {
+        "validate" => Ok((0, validate(&reg, &o.roots).to_json())),
         "resolve" => match resolve(&reg, &o.roots, arg) {
             Ok(r) => Ok((0, r.to_json(!o.no_text))),
             Err(e) => Ok((e.exit_code(), e.to_json())),
