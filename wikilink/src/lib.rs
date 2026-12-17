@@ -410,6 +410,9 @@ impl fmt::Display for TextError {
 
 impl std::error::Error for TextError {}
 
+pub mod cli;
+pub mod resolver;
+
 #[cfg(test)]
 mod tests {
     use super::*;
