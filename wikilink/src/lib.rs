@@ -413,6 +413,7 @@ impl std::error::Error for TextError {}
 pub mod cli;
 pub mod resolver;
 pub mod validate;
+pub mod vault;
 
 #[cfg(test)]
 mod tests {
