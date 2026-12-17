@@ -416,6 +416,7 @@ pub mod migrate;
 pub mod propose;
 pub mod registry_build;
 pub mod resolver;
+pub mod trust;
 pub mod validate;
 pub mod vault;
 

@@ -1,7 +1,7 @@
 //! The command line of the shared resolver. Callers (the checker, the map worker, the chat plugin, terminals)
 //! run it and read one JSON line.
 //!
-//!   wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] resolve <slug[#heading]>
+//!   wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] [--reader none|invited|owner] resolve <slug[#heading]>
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks <slug>
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] validate
 //!
@@ -15,11 +15,12 @@ use crate::{Kind, Registry, Slug};
 use crate::migrate;
 use crate::propose::propose;
 use crate::registry_build;
+use crate::trust::{resolve_for, Reader};
 use crate::vault;
 use std::fs;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] resolve <slug[#heading]> | backlinks <slug> | validate | propose [--batches <folder> --ledger <file>] | review|approve|change|apply|restore --batch <id> | auto-apply | status | registry-build --out <file> [--registry <earlier file>] | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder>";
+const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] [--reader none|invited|owner] resolve <slug[#heading]> | backlinks <slug> | validate | propose [--batches <folder> --ledger <file>] | review|approve|change|apply|restore --batch <id> | auto-apply | status | registry-build --out <file> [--registry <earlier file>] | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder>";
 
 fn fail(code: i32, error: &str, detail: &str) -> (i32, String) {
     (code, format!("{{\"ok\":false,\"error\":{},\"detail\":{}}}", json_str(error), json_str(detail)))
@@ -29,6 +30,7 @@ struct Options {
     registry: Option<PathBuf>,
     roots: Roots,
     no_text: bool,
+    reader: Option<String>,
     words: Vec<String>,
     out: Option<PathBuf>,
     batches: Option<PathBuf>,
@@ -43,7 +45,7 @@ struct Options {
 }
 
 fn parse(args: &[String]) -> Result<Options, (i32, String)> {
-    let mut o = Options { registry: None, roots: Roots::new(), no_text: false, words: Vec::new(), out: None, batches: None, ledger: None, batch: None, note: None, vault: None, copy_root: None, date: None, git_name: None, git_email: None };
+    let mut o = Options { registry: None, roots: Roots::new(), no_text: false, reader: None, words: Vec::new(), out: None, batches: None, ledger: None, batch: None, note: None, vault: None, copy_root: None, date: None, git_name: None, git_email: None };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -60,10 +62,11 @@ fn parse(args: &[String]) -> Result<Options, (i32, String)> {
                 o.roots.add(kind, PathBuf::from(dir));
             }
             "--no-text" => o.no_text = true,
-            flag @ ("--batches" | "--ledger" | "--batch" | "--note" | "--out" | "--vault" | "--copy-root" | "--date" | "--git-name" | "--git-email") => {
+            flag @ ("--reader" | "--batches" | "--ledger" | "--batch" | "--note" | "--out" | "--vault" | "--copy-root" | "--date" | "--git-name" | "--git-email") => {
                 i += 1;
                 let v = args.get(i).ok_or_else(|| fail(2, "usage", &format!("{flag} needs a value")))?.clone();
                 match flag {
+                    "--reader" => o.reader = Some(v),
                     "--batches" => o.batches = Some(PathBuf::from(v)),
                     "--ledger" => o.ledger = Some(PathBuf::from(v)),
                     "--batch" => o.batch = Some(v),
@@ -117,9 +120,18 @@ fn run_checked(args: &[String]) -> Result<(i32, String), (i32, String)> {
     match command {
         "validate" => Ok((0, validate(&reg, &o.roots).to_json())),
         "propose" => run_propose(&o, &reg),
-        "resolve" => match resolve(&reg, &o.roots, arg) {
-            Ok(r) => Ok((0, r.to_json(!o.no_text))),
-            Err(e) => Ok((e.exit_code(), e.to_json())),
+        "resolve" => match &o.reader {
+            None => match resolve(&reg, &o.roots, arg) {
+                Ok(r) => Ok((0, r.to_json(!o.no_text))),
+                Err(e) => Ok((e.exit_code(), e.to_json())),
+            },
+            Some(name) => {
+                let reader = Reader::parse(name).ok_or_else(|| fail(2, "usage", &format!("--reader {name}: expected none, invited or owner")))?;
+                match resolve_for(&reg, &o.roots, arg, reader) {
+                    Ok(g) => Ok((0, g.to_json(!o.no_text))),
+                    Err(e) => Ok((e.exit_code(), e.to_json())),
+                }
+            }
         },
         "backlinks" => {
             let slug = match Slug::parse(arg) {
