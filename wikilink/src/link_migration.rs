@@ -245,8 +245,8 @@ mod tests {
     #[test]
     fn iteration_over_registry_is_deterministic() {
         // Two pages whose normalized titles both equal "nope". The BTreeMap iteration order
-        // must pick the same one every time for the same input.
-        let reg = reg_with(&[("skill/alpha-nope", "skill/alpha-nope.md"), ("ff/beta-nope", "ff/beta-nope.md")]);
+        // must pick the same one every time for the same input: the first in slug order.
+        let reg = reg_with(&[("skill/nope", "skill/nope.md"), ("ff/nope", "ff/nope.md")]);
         let report = validate::Report {
             unresolved: vec![finding("vault/x.md", 1, "[[nope]]", "")],
             ..validate::Report::default()
@@ -255,5 +255,7 @@ mod tests {
         let second = propose(&reg, &report);
         assert_eq!(first, second);
         assert_eq!(first.len(), 1);
+        assert_eq!(first[0].reason, "title");
+        assert_eq!(first[0].proposed_slug, "ff/nope");
     }
 }
