@@ -157,6 +157,56 @@ pub fn scan_pages(roots: &Roots) -> (Vec<PageFile>, Vec<String>) {
     (pages, unreadable)
 }
 
+/// The key an old bare `[[note-name]]` is matched by: lower case, runs of spaces made one hyphen.
+pub fn bare_key(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join("-").to_lowercase()
+}
+
+/// What a bare name matches among the registered pages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BareMatch {
+    None,
+    One(Slug),
+    /// More than one page; each is (slug, page id), sorted by slug.
+    Many(Vec<(Slug, String)>),
+}
+
+/// The registered pages by file name, for resolving old bare links. A page that has no slug in the registry is not
+/// a candidate (a sweep reports it as unresolved).
+pub struct BareIndex {
+    entries: Vec<(String, Kind, Slug, String)>,
+}
+
+impl BareIndex {
+    pub fn build(reg: &Registry, pages: &[PageFile]) -> BareIndex {
+        let mut entries = Vec::new();
+        for page in pages {
+            let stem = page.path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            if let Some(slug) = reg.slug_of(&page.id) {
+                entries.push((bare_key(stem), page.kind, slug.clone(), page.id.clone()));
+            }
+        }
+        BareIndex { entries }
+    }
+
+    /// The pages named `name`. The memory kind is searched first: when it has any page of that name the other kinds
+    /// are not looked at; otherwise every other kind is.
+    pub fn lookup(&self, name: &str) -> BareMatch {
+        let key = bare_key(name);
+        let named: Vec<&(String, Kind, Slug, String)> = self.entries.iter().filter(|e| e.0 == key).collect();
+        let memory: Vec<&(String, Kind, Slug, String)> = named.iter().copied().filter(|e| e.1 == Kind::Mem).collect();
+        let pool = if memory.is_empty() { named } else { memory };
+        let mut found: Vec<(Slug, String)> = pool.iter().map(|e| (e.2.clone(), e.3.clone())).collect();
+        found.sort();
+        found.dedup();
+        match found.len() {
+            0 => BareMatch::None,
+            1 => BareMatch::One(found.remove(0).0),
+            _ => BareMatch::Many(found),
+        }
+    }
+}
+
 /// One page that links to the target.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Backlink {
@@ -171,7 +221,7 @@ fn line_of(text: &str, offset: usize) -> usize {
 }
 
 /// Every link, in any page under the roots, that names `target` (or one of its aliases). A page's links to
-/// itself and the old bare `[[note-name]]` form are not counted. Returns the links and the unreadable folders and files.
+/// itself are not counted; an old bare `[[note-name]]` counts when it names exactly one registered page. Returns the links and the unreadable folders and files.
 pub fn backlinks(reg: &Registry, roots: &Roots, target: &Slug) -> (Vec<Backlink>, Vec<String>) {
     let canon = match reg.canonical(target) {
         Some(c) => c,
@@ -179,6 +229,7 @@ pub fn backlinks(reg: &Registry, roots: &Roots, target: &Slug) -> (Vec<Backlink>
     };
     let own_page = reg.page_of(&canon).map(str::to_string);
     let (pages, mut unreadable) = scan_pages(roots);
+    let index = BareIndex::build(reg, &pages);
     let mut found = Vec::new();
     for page in pages {
         if Some(&page.id) == own_page.as_ref() {
@@ -193,15 +244,20 @@ pub fn backlinks(reg: &Registry, roots: &Roots, target: &Slug) -> (Vec<Backlink>
         };
         let text = String::from_utf8_lossy(&bytes);
         for link in parse_links(&text) {
-            if let Target::Slug(s) = &link.target {
-                if reg.canonical(s).as_ref() == Some(&canon) {
-                    found.push(Backlink {
-                        page: page.id.clone(),
-                        slug: reg.slug_of(&page.id).map(|s| s.as_str().to_string()),
-                        kind: page.kind.prefix().to_string(),
-                        line: line_of(&text, link.start),
-                    });
-                }
+            let target = match &link.target {
+                Target::Slug(s) => reg.canonical(s),
+                Target::Bare(name) => match index.lookup(name) {
+                    BareMatch::One(s) => reg.canonical(&s),
+                    _ => None,
+                },
+            };
+            if target.as_ref() == Some(&canon) {
+                found.push(Backlink {
+                    page: page.id.clone(),
+                    slug: reg.slug_of(&page.id).map(|s| s.as_str().to_string()),
+                    kind: page.kind.prefix().to_string(),
+                    line: line_of(&text, link.start),
+                });
             }
         }
     }
@@ -223,6 +279,10 @@ pub enum ResolveError {
     Unreadable { path: String, detail: String },
     /// The page has no such heading.
     HeadingMissing { slug: String, heading: String },
+    /// An old bare `[[note-name]]` that no registered page is named.
+    UnknownName(String),
+    /// An old bare `[[note-name]]` that more than one registered page is named; each candidate is (slug, page).
+    Ambiguous { name: String, candidates: Vec<(String, String)> },
 }
 
 impl ResolveError {
@@ -234,6 +294,8 @@ impl ResolveError {
             ResolveError::PageMissing { .. } => "page-missing",
             ResolveError::Unreadable { .. } => "page-unreadable",
             ResolveError::HeadingMissing { .. } => "heading-missing",
+            ResolveError::UnknownName(_) => "unknown-name",
+            ResolveError::Ambiguous { .. } => "ambiguous",
         }
     }
 
@@ -253,6 +315,15 @@ impl ResolveError {
             ResolveError::PageMissing { slug, path } => format!("\"slug\":{},\"path\":{}", json_str(slug), json_str(path)),
             ResolveError::Unreadable { path, detail } => format!("\"path\":{},\"detail\":{}", json_str(path), json_str(detail)),
             ResolveError::HeadingMissing { slug, heading } => format!("\"slug\":{},\"heading\":{}", json_str(slug), json_str(heading)),
+            ResolveError::UnknownName(n) => format!("\"name\":{}", json_str(n)),
+            ResolveError::Ambiguous { name, candidates } => {
+                let list = candidates
+                    .iter()
+                    .map(|(slug, page)| format!("{{\"slug\":{},\"page\":{}}}", json_str(slug), json_str(page)))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("\"name\":{},\"candidates\":[{}]", json_str(name), list)
+            }
         };
         format!("{{\"ok\":false,\"error\":{},{}}}", json_str(self.code()), detail)
     }
@@ -276,17 +347,37 @@ pub struct Resolved {
     pub unreadable: Vec<String>,
 }
 
-/// Resolves `link` (`slug` or `slug#heading`): the page's title, its text (the whole page, or the section under
-/// the heading) and the pages that link to it.
+/// Resolves `link` (`slug`, `slug#heading`, or an old bare `note-name` with or without `#heading`): the page's title,
+/// its text (the whole page, or the section under the heading) and the pages that link to it.
 pub fn resolve(reg: &Registry, roots: &Roots, link: &str) -> Result<Resolved, ResolveError> {
     let (slug_text, heading) = match link.split_once('#') {
         Some((s, h)) if !h.trim().is_empty() => (s, Some(h.trim().to_string())),
         Some((s, _)) => (s, None),
         None => (link, None),
     };
-    let slug = Slug::parse(slug_text.trim()).map_err(|_| ResolveError::BadLink(link.to_string()))?;
-    let canon = reg.canonical(&slug).ok_or_else(|| ResolveError::UnknownSlug(slug.as_str().to_string()))?;
-    let page = reg.page_of(&canon).ok_or_else(|| ResolveError::UnknownSlug(slug.as_str().to_string()))?.to_string();
+    let name = slug_text.trim();
+    if name.is_empty() || name.contains(['[', ']', '|']) {
+        return Err(ResolveError::BadLink(link.to_string()));
+    }
+    let (canon, requested, alias) = match Slug::parse(name) {
+        Ok(slug) => {
+            let canon = reg.canonical(&slug).ok_or_else(|| ResolveError::UnknownSlug(slug.as_str().to_string()))?;
+            let alias = canon != slug;
+            (canon, slug.as_str().to_string(), alias)
+        }
+        Err(_) => {
+            let (pages, _) = scan_pages(roots);
+            match BareIndex::build(reg, &pages).lookup(name) {
+                BareMatch::One(slug) => (slug, name.to_string(), false),
+                BareMatch::None => return Err(ResolveError::UnknownName(name.to_string())),
+                BareMatch::Many(list) => {
+                    let candidates = list.into_iter().map(|(s, p)| (s.as_str().to_string(), p)).collect();
+                    return Err(ResolveError::Ambiguous { name: name.to_string(), candidates });
+                }
+            }
+        }
+    };
+    let page = reg.page_of(&canon).ok_or_else(|| ResolveError::UnknownSlug(canon.as_str().to_string()))?.to_string();
     let path = page_path(roots, &page).ok_or_else(|| ResolveError::NoRootForKind(canon.kind().prefix().to_string()))?;
     let bytes = fs::read(&path).map_err(|e| {
         if e.kind() == ErrorKind::NotFound {
@@ -305,8 +396,8 @@ pub fn resolve(reg: &Registry, roots: &Roots, link: &str) -> Result<Resolved, Re
     let (backlinks, unreadable) = backlinks(reg, roots, &canon);
     Ok(Resolved {
         slug: canon.as_str().to_string(),
-        requested: slug.as_str().to_string(),
-        alias: canon != slug,
+        requested,
+        alias,
         page,
         path: path.display().to_string(),
         title,
