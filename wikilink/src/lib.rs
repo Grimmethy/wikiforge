@@ -411,6 +411,7 @@ impl fmt::Display for TextError {
 impl std::error::Error for TextError {}
 
 pub mod cli;
+pub mod link_migration;
 pub mod registry_build;
 pub mod resolver;
 pub mod validate;
