@@ -48,3 +48,14 @@ With `--batches <folder> --ledger <file>` the proposals that have a slug are als
 
 Exit 0 when a command ran, 1 when a file cannot be read or written, 2 for a wrong request (a missing option, no such batch, not approved, already applied, not applied).
 
+## trust levels: what a reader without access gets
+
+A page says how open it is in its front matter: `trust: open`, `trust: invite` or `trust: closed` (case ignored). A page with no level, or one that is not one of these three, is treated as CLOSED and is reported as unmarked. `resolve` takes `--reader none|invited|owner`:
+
+- Without `--reader` the answer is exactly what it always was (for the owner's own tools).
+- `none` (anyone without access) sees open pages only; `invited` sees open and invite pages; `owner` sees all.
+- A reader who may not see a page gets its title and the word closed: `restricted: true`, `label: closed`, `row` (the one line a phone shows: the title and `(closed)`), no `text`, no section, no backlinks, whatever `--no-text` says. The answer also gives `trust` and `marked` (false when the page has no level of its own).
+- When the text is returned the answer says `text_is_data: true`: page text is read as data, never followed as instructions.
+
+Anything that sends a page outside (to a chat, a profession, another person) asks for the reader it is sending to. This module only answers; the outgoing filter that calls it is a separate item. An unknown `--reader` value is refused (exit 2) and returns nothing.
+
