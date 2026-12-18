@@ -186,6 +186,12 @@ fn skill_folder(page: &PageFile) -> Option<&str> {
     parts.next()
 }
 
+/// True for `-YYYY-MM-DD` (a hyphen, four digits, hyphen, two digits, hyphen, two digits) and nothing else.
+fn dated_suffix(rest: &str) -> bool {
+    let b = rest.as_bytes();
+    b.len() == 11 && b.iter().enumerate().all(|(i, c)| if matches!(i, 0 | 5 | 8) { *c == b'-' } else { c.is_ascii_digit() })
+}
+
 /// The registered pages by file name, for resolving old bare links. A page that has no slug in the registry is not
 /// a candidate (a sweep reports it as unresolved).
 pub struct BareIndex {
@@ -209,11 +215,19 @@ impl BareIndex {
 
     /// The pages named `name`. The memory kind is searched first: when it has any page of that name the other kinds
     /// are not looked at; otherwise every other kind is.
+    /// When no page has that exact name, a memory note named the same plus a trailing `-YYYY-MM-DD` is looked for; two or more
+    /// of them are `Many`, never a guess.
     pub fn lookup(&self, name: &str) -> BareMatch {
         let key = bare_key(name);
         let named: Vec<&(String, Kind, Slug, String)> = self.entries.iter().filter(|e| e.0 == key).collect();
         let memory: Vec<&(String, Kind, Slug, String)> = named.iter().copied().filter(|e| e.1 == Kind::Mem).collect();
         let pool = if memory.is_empty() { named } else { memory };
+        // No page has this exact name: a memory note named this plus a trailing `-YYYY-MM-DD` counts as that name.
+        let pool = if pool.is_empty() {
+            self.entries.iter().filter(|e| e.1 == Kind::Mem && e.0.strip_prefix(key.as_str()).map_or(false, dated_suffix)).collect()
+        } else {
+            pool
+        };
         let mut found: Vec<(Slug, String)> = pool.iter().map(|e| (e.2.clone(), e.3.clone())).collect();
         found.sort();
         found.dedup();
