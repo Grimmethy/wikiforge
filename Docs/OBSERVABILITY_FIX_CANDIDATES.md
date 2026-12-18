@@ -155,3 +155,26 @@ Once the endpoint fails, the operator sees a clear, context-rich error in the No
         wikiforgeTemplatesCache = [];
       }
 ```
+
+### AC-7 · Log the swallowed template-fetch error in renderPropertyForagerWikiTab
+Strength: Strong
+Files: ui/propertyforager-wiki-tab.js
+Snippet:
+```
+    if (!wikiforgeTemplatesCache) {
+      try {
+        wikiforgeTemplatesCache = await fetchJson(`${base}/api/templates`);
+      } catch (e) {
+        wikiforgeTemplatesCache = [];
+      }
+    }
+```
+
+Problem:
+In `renderPropertyForagerWikiTab`, the `if (!wikiforgeTemplatesCache)` block wraps `await fetchJson(\`${base}/api/templates\`)` in a `try`, and its `catch (e)` binds the error but never uses it. The catch assigns `wikiforgeTemplatesCache = []`, which is a deliberate fallback, so the variable is always a usable array. The problem is that the error is discarded: a network failure, a 500 response, or malformed JSON from `/api/templates` produces no console output and no trace of why templates are missing. The tab renders as if the space simply has no templates, so a real backend fault goes unseen.
+
+Solution:
+Keep the existing `wikiforgeTemplatesCache = [];` fallback unchanged and log the caught error before it, using the `console.warn` call the project already uses for this kind of issue. For example: `console.warn('wikiforge: failed to load templates, using empty list', e);` Passing the error object preserves the status or message needed to identify the failing request. Do not rethrow: the templates are optional for this tab, and rethrowing would abort `renderPropertyForagerWikiTab` and change its control flow. The change is limited to this one catch block.
+
+Benefits:
+A failing `/api/templates` request becomes visible in the browser console with the error attached, so a backend or network problem can be diagnosed instead of appearing as an empty template list. The tab's behavior for users is otherwise unchanged, because the fallback to an empty array still runs.
