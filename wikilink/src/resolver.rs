@@ -175,6 +175,17 @@ pub enum BareMatch {
     Many(Vec<(Slug, String)>),
 }
 
+/// The folder name of a skill page: for `skill/<folder>/SKILL.md` the part before the file, so a bare link equal to the folder name
+/// finds the skill's page. None for any other page (a folder with no `SKILL.md` adds nothing).
+fn skill_folder(page: &PageFile) -> Option<&str> {
+    let (_, rest) = page.id.split_once('/')?;
+    let mut parts = rest.rsplit('/');
+    if page.kind != Kind::Skill || parts.next()? != "SKILL.md" {
+        return None;
+    }
+    parts.next()
+}
+
 /// The registered pages by file name, for resolving old bare links. A page that has no slug in the registry is not
 /// a candidate (a sweep reports it as unresolved).
 pub struct BareIndex {
@@ -188,6 +199,9 @@ impl BareIndex {
             let stem = page.path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
             if let Some(slug) = reg.slug_of(&page.id) {
                 entries.push((bare_key(stem), page.kind, slug.clone(), page.id.clone()));
+                if let Some(folder) = skill_folder(page) {
+                    entries.push((bare_key(folder), page.kind, slug.clone(), page.id.clone()));
+                }
             }
         }
         BareIndex { entries }

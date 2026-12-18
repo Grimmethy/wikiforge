@@ -159,3 +159,17 @@ fn the_command_prints_one_line_with_counts() {
     assert!(ans.contains("\"counts\":{\"links\":3,\"proposed\":2,\"needs_a_person\":1,\"unknown_slug\":2,\"page_missing\":0,\"ambiguous\":0,\"unresolved\":1}"), "{ans}");
     assert!(!ans.contains('\n'));
 }
+
+#[test]
+fn a_bare_link_to_a_skill_folder_name_resolves_and_one_to_a_folder_without_skill_md_stays_unresolved() {
+    let t = Tmp::new();
+    t.write("skills/alpha/SKILL.md", "# Alpha\n");
+    t.write("skills/empty/notes.md", "# Notes\n");
+    t.write("docs/a.md", "[[alpha]] and [[empty]]\n");
+    let r = roots(&t, &[(Kind::Doc, "docs"), (Kind::Skill, "skills")]);
+    let reg = build(&r, None).registry;
+    let p = propose(&reg, &r);
+    assert_eq!(p.proposals.len(), 1, "{:?}", p.proposals);
+    let x = find(&p, "[[empty]]");
+    assert_eq!((x.reason.as_str(), x.proposed.as_deref(), x.basis.as_str()), ("unresolved", None, "no-page-of-that-name"));
+}
