@@ -185,10 +185,7 @@
     return title.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   }
 
-  async function renderPropertyForagerWikiTab() {
-    const main = document.getElementById('main');
-    const base = wikiforgeBaseUrl();
-
+  async function ensureTemplatesCached(base) {
     if (!wikiforgeTemplatesCache) {
       try {
         wikiforgeTemplatesCache = await fetchJson(`${base}/api/templates`);
@@ -196,10 +193,21 @@
         wikiforgeTemplatesCache = [];
       }
     }
+  }
+
+  async function fetchCategories(base) {
+    return await fetchJson(`${base}/api/spaces/${WIKIFORGE_SPACE_ID}/categories`);
+  }
+
+  async function renderPropertyForagerWikiTab() {
+    const main = document.getElementById('main');
+    const base = wikiforgeBaseUrl();
+
+    await ensureTemplatesCached(base);
 
     let categories;
     try {
-      categories = await fetchJson(`${base}/api/spaces/${WIKIFORGE_SPACE_ID}/categories`);
+      categories = await fetchCategories(base);
     } catch (e) {
       main.innerHTML = `<div class="wikiforge-layout"><h3>PropertyForager Wiki</h3>
         <p>Could not reach WikiForge at <code>${escapeHtml(base)}</code>: ${escapeHtml(e.message)}</p>
@@ -299,6 +307,6 @@
   // helpers above get real test coverage in Node -- same pattern as core-ui.js's own
   // module.exports guard.
   if (typeof module !== 'undefined') {
-    module.exports = { groupIntoCategories, wikiforgeCategoryFor, wikiforgeDateFor, wikiforgeSlugify };
+    module.exports = { groupIntoCategories, wikiforgeCategoryFor, wikiforgeDateFor, wikiforgeSlugify, ensureTemplatesCached, fetchCategories };
   }
 })();
