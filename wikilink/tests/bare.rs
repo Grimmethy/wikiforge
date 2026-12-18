@@ -176,3 +176,68 @@ fn a_bare_link_resolves_through_the_command_line_too() {
     assert!(out.contains("\"slug\":\"mem/note\""));
     assert!(out.contains("\"page\":\"vault/x.md\""), "the bare link in x.md is a backlink: {out}");
 }
+
+/// skills: alpha/SKILL.md, nested/deep/SKILL.md, empty/notes.md (a folder with no SKILL.md); memory: SKILL.md (no folder).
+fn skill_fixture() -> (Tmp, Roots, Registry) {
+    let t = Tmp::new();
+    t.write("skills/alpha/SKILL.md", "# Alpha skill\n");
+    t.write("skills/nested/deep/SKILL.md", "# Deep skill\n");
+    t.write("skills/empty/notes.md", "# Notes\n");
+    t.write("mem/SKILL.md", "# A memory note called SKILL\n");
+    let mut roots = Roots::new();
+    roots.add(Kind::Skill, t.0.join("skills"));
+    roots.add(Kind::Mem, t.0.join("mem"));
+    let mut reg = Registry::new();
+    for (s, page) in [
+        ("skill/alpha", "skill/alpha/SKILL.md"),
+        ("skill/nested-deep", "skill/nested/deep/SKILL.md"),
+        ("skill/empty-notes", "skill/empty/notes.md"),
+        ("mem/skill", "mem/SKILL.md"),
+    ] {
+        reg.register(slug(s), page).unwrap();
+    }
+    (t, roots, reg)
+}
+
+#[test]
+fn a_bare_link_equal_to_a_skill_folder_name_finds_that_skills_page() {
+    let (_t, roots, reg) = skill_fixture();
+    let (pages, _) = scan_pages(&roots);
+    let index = BareIndex::build(&reg, &pages);
+    assert_eq!(index.lookup("alpha"), BareMatch::One(slug("skill/alpha")));
+    assert_eq!(index.lookup("Alpha"), BareMatch::One(slug("skill/alpha")));
+    assert_eq!(index.lookup("deep"), BareMatch::One(slug("skill/nested-deep")));
+    let r = resolve(&reg, &roots, "alpha").unwrap();
+    assert_eq!(r.slug, "skill/alpha");
+    assert_eq!(r.title, "Alpha skill");
+}
+
+#[test]
+fn a_folder_with_no_skill_md_and_a_non_skill_page_named_skill_add_no_folder_name() {
+    let (_t, roots, reg) = skill_fixture();
+    let (pages, _) = scan_pages(&roots);
+    let index = BareIndex::build(&reg, &pages);
+    assert_eq!(index.lookup("empty"), BareMatch::None);
+    assert_eq!(index.lookup("notes"), BareMatch::One(slug("skill/empty-notes")));
+    assert_eq!(index.lookup("skill"), BareMatch::One(slug("mem/skill")));
+    assert_eq!(index.lookup("mem"), BareMatch::None);
+}
+
+#[test]
+fn a_skill_folder_name_that_a_memory_note_is_also_named_is_the_memory_note_as_before() {
+    let (t, roots, mut reg) = skill_fixture();
+    t.write("mem/alpha.md", "# Memory alpha\n");
+    reg.register(slug("mem/alpha"), "mem/alpha.md").unwrap();
+    let (pages, _) = scan_pages(&roots);
+    assert_eq!(BareIndex::build(&reg, &pages).lookup("alpha"), BareMatch::One(slug("mem/alpha")));
+}
+
+#[test]
+fn a_skill_md_outside_the_skill_kind_adds_no_folder_name() {
+    let (t, mut roots, mut reg) = skill_fixture();
+    t.write("other/beta/SKILL.md", "# Beta\n");
+    roots.add(Kind::Vault, t.0.join("other"));
+    reg.register(slug("vault/beta"), "vault/beta/SKILL.md").unwrap();
+    let (pages, _) = scan_pages(&roots);
+    assert_eq!(BareIndex::build(&reg, &pages).lookup("beta"), BareMatch::None);
+}
