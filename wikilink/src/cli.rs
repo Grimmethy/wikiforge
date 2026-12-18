@@ -223,11 +223,23 @@ fn run_migrate(o: &Options) -> Result<(i32, String), (i32, String)> {
         let copy_root = o.copy_root.as_ref().ok_or_else(|| fail(2, "usage", "--copy-root <folder> is required"))?;
         let (events, _) = migrate::read_events(ledger);
         let mut done = Vec::new();
+        let mut last_err: Option<(i32, String)> = None;
         for id in migrate::due_batches(folder, &events) {
-            let a = migrate::apply(&o.roots, folder, ledger, copy_root, &id, now).map_err(migrate_err)?;
-            done.push(format!("{{\"batch\":{},\"links\":{},\"pages\":{},\"copy\":{}}}", json_str(&id), a.links, a.pages, json_str(&a.copy)));
+            match migrate::apply(&o.roots, folder, ledger, copy_root, &id, now) {
+                Ok(a) => done.push(format!("{{\"batch\":{},\"links\":{},\"pages\":{},\"copy\":{}}}", json_str(&id), a.links, a.pages, json_str(&a.copy))),
+                Err(e) => {
+                    let (code, body) = migrate_err(e);
+                    // Prefix the error body with the batch id so callers can tell which batch failed.
+                    let body = body.replacen("{\"ok\":false,\"error\":", &format!("{{\"batch\":{},\"ok\":false,\"error\":", json_str(&id)), 1);
+                    last_err = Some((code, body));
+                    done.push(body);
+                }
+            }
         }
-        return Ok((0, format!("{{\"ok\":true,\"applied\":[{}]}}", done.join(","))));
+        if let Some((code, body)) = last_err {
+            return Ok((code, format!("{{\"ok\":false,\"applied\":[{}]}}", done.join(","))));
+        }
+        Ok((0, format!("{{\"ok\":true,\"applied\":[{}]}}", done.join(","))))
     }
     let id = o.batch.as_ref().ok_or_else(|| fail(2, "usage", "--batch <id> is required"))?;
     let batch = migrate::load_batch(folder, id).map_err(migrate_err)?;

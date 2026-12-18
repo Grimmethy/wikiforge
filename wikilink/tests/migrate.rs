@@ -3,7 +3,7 @@ use common::Tmp;
 use std::path::PathBuf;
 use wikilink::cli::run;
 use wikilink::migrate::*;
-use wikilink::propose::{propose, Proposals};
+use wikilink::propose::{propose, Proposal, Proposals};
 use wikilink::registry_build::build;
 use wikilink::resolver::Roots;
 use wikilink::{Kind, Registry};
@@ -365,4 +365,73 @@ fn approving_a_batch_the_ledger_never_proposed_is_refused() {
     let (code, ans) = run(&args(&f, &["--batch", "b77", "approve"]));
     assert_eq!((code, ans.contains("not in the ledger")), (2, true), "{ans}");
     assert!(!read_events(&f.ledger).0.iter().any(|e| e.event == "approved"));
+}
+
+/// Build a fixture that yields two due batches (one per basis) by writing two
+/// batch files and seeding the ledger: three approved events per basis then a
+/// proposed event for each batch. Basis "x" and "y" are independent so one
+/// failure does not un-clean the other.
+fn two_due_fixture() -> Fx {
+    let f = fixture();
+    let b1 = Batch {
+        id: "b1".into(),
+        basis: "x".into(),
+        proposals: vec![Proposal {
+            page: "docs/a.md".into(),
+            line: 2,
+            link: "[[doc/guide]]".into(),
+            reason: "only-page-of-that-name".into(),
+            proposed: Some("doc/x/guide".into()),
+            basis: "x".into(),
+            alternatives: Vec::new(),
+            before: Some("see [[doc/guide|the guide]] and [[doc/guide]]".into()),
+            after: Some("see [[doc/x/guide|the guide]] and [[doc/x/guide]]".into()),
+        }],
+    };
+    let b2 = Batch {
+        id: "b2".into(),
+        basis: "y".into(),
+        proposals: vec![Proposal {
+            page: "docs/b.md".into(),
+            line: 1,
+            link: "[[doc/guide#top]]".into(),
+            reason: "only-page-of-that-name".into(),
+            proposed: Some("doc/x/guide".into()),
+            basis: "y".into(),
+            alternatives: Vec::new(),
+            before: Some("[[doc/guide#top]]".into()),
+            after: Some("[[doc/x/guide#top]]".into()),
+        }],
+    };
+    save_batch(&f.batches, &b1).unwrap();
+    save_batch(&f.batches, &b2).unwrap();
+    for i in 0..3 {
+        append_event(&f.ledger, &ev(10 + i, "approved", &format!("old_x_{}", i), "x")).unwrap();
+        append_event(&f.ledger, &ev(20 + i, "approved", &format!("old_y_{}", i), "y")).unwrap();
+    }
+    append_event(&f.ledger, &ev(30, "proposed", "b1", "x")).unwrap();
+    append_event(&f.ledger, &ev(30, "proposed", "b2", "y")).unwrap();
+    f
+}
+
+#[test]
+fn auto_apply_returns_partial_results_when_a_later_batch_fails() {
+    let f = two_due_fixture();
+    // Corrupt the second batch file so the second apply fails with batch-unreadable.
+    std::fs::write(f.batches.join("b2.batch"), "nonsense\n").unwrap();
+    let (code, ans) = run(&args(&f, &["auto-apply"]));
+    // Exit 1 because a batch failed.
+    assert_eq!(code, 1, "{ans}");
+    assert!(ans.contains("\"ok\":false"), "{ans}");
+    // Both entries are inside the `applied` array: b1's success AND b2's error body.
+    assert!(ans.contains("\"applied\":[{"), "{ans}");
+    // b1's success entry is present.
+    assert!(ans.contains("\"batch\":\"b1\""), "{ans}");
+    assert!(ans.contains("\"pages\":1"), "{ans}");
+    // b2's error body is also inside `applied`.
+    assert!(ans.contains("\"batch\":\"b2\""), "{ans}");
+    assert!(ans.contains("\"error\":\"batch-unreadable\""), "{ans}");
+    // The ledger records b1 as applied (the side effect that happened before b2 failed).
+    let (events, _) = read_events(&f.ledger);
+    assert!(events.iter().any(|e| e.event == "applied" && e.batch == "b1"), "{:?}", events);
 }
