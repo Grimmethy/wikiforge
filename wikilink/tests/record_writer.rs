@@ -99,7 +99,7 @@ fn callers_and_a_batch_are_read_back_with_capped_rows() {
     let rows = |p: &str| (0..SAMPLE_LIMIT + 2).map(|n| format!("{p}{n}")).collect::<Vec<_>>();
     let findings = Findings {
         old_link_callers: vec!["a.md".into(), "b.md".into()],
-        batch: Some(BatchRecord { batch_id: "b1".into(), clean_count: 7, before: rows("old"), after: rows("new") }),
+        batch: Some(BatchRecord { batch_id: "b1".into(), clean_count: 7, before: rows("old"), after: rows("new"), refusal: None }),
         ..Findings::default()
     };
     let r = write_check_record("docs/x", &tmp.0, &record, NOW, &findings).unwrap();
@@ -117,7 +117,7 @@ fn values_that_would_corrupt_the_record_are_refused_and_the_old_record_stays() {
     let record = tmp.write("records/x.txt", &checked_record(PRIOR));
     let ok = Findings::default();
     let batch = |id: &str, row: &str| Findings {
-        batch: Some(BatchRecord { batch_id: id.into(), clean_count: 1, before: vec![row.into()], after: vec![] }),
+        batch: Some(BatchRecord { batch_id: id.into(), clean_count: 1, before: vec![row.into()], after: vec![], refusal: None }),
         ..Findings::default()
     };
     let caller = Findings { old_link_callers: vec!["a\nstatus: x".into()], ..Findings::default() };

@@ -105,6 +105,9 @@ fn check_batch(batch: &BatchRecord) -> io::Result<()> {
     for row in batch.before.iter().chain(batch.after.iter()) {
         one_line("batch row", row)?;
     }
+    if let Some(refusal) = &batch.refusal {
+        one_line("refusal", refusal)?;
+    }
     Ok(())
 }
 
@@ -115,6 +118,7 @@ fn capped(batch: &Option<BatchRecord>) -> Option<BatchRecord> {
         clean_count: b.clean_count,
         before: b.before.iter().take(SAMPLE_LIMIT).cloned().collect(),
         after: b.after.iter().take(SAMPLE_LIMIT).cloned().collect(),
+        refusal: b.refusal.clone(),
     })
 }
 
@@ -144,6 +148,9 @@ fn render(r: &CheckRecord) -> String {
         }
         for row in &b.after {
             out.push_str(&format!("after: {row}\n"));
+        }
+        if let Some(refusal) = &b.refusal {
+            out.push_str(&format!("refusal: {refusal}\n"));
         }
     }
     out

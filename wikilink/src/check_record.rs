@@ -2,8 +2,8 @@
 //!
 //! One `key: value` per line; blank lines and lines starting with `#` are skipped. Keys: `folder`, `status` (`checked` or `unchecked`),
 //! `last_checked_at` (kept as the text it was written with; this crate has no clock), `unresolved`, `ambiguous`, `dangling` (counts),
-//! `old_link_caller` (repeat the line once per caller) and, for a batch, `batch_id`, `clean_count`, and up to 3 `before` and 3 `after` sample rows
-//! (each row is kept as the text after the colon). A key this file does not know is ignored, so a later writer can add one.
+//! `old_link_caller` (repeat the line once per caller) and, for a batch, `batch_id`, `clean_count`, up to 3 `before` and 3 `after` sample rows
+//! (each row is kept as the text after the colon) and an optional `refusal` (one line: why the batch was refused). A key this file does not know is ignored, so a later writer can add one.
 //!
 //! A record that is malformed (a line with no colon, a repeated single-value key, a count that is not a number, no folder, no or an unknown status,
 //! a checked record missing its time or a count, a batch missing its id or clean count) or cannot be read is returned as status `unchecked`
@@ -28,6 +28,8 @@ pub struct BatchRecord {
     pub clean_count: u32,
     pub before: Vec<String>,
     pub after: Vec<String>,
+    /// Why the batch was refused; `None` when the record has no `refusal` line.
+    pub refusal: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,7 +79,7 @@ fn set_once(slot: &mut Option<String>, value: &str) -> Result<(), ()> {
 pub fn parse_check_record(text: &str) -> CheckRecord {
     let mut folder = None;
     let (mut status, mut at, mut unresolved, mut ambiguous, mut dangling) = (None, None, None, None, None);
-    let (mut batch_id, mut clean_count) = (None, None);
+    let (mut batch_id, mut clean_count, mut refusal) = (None, None, None);
     let (mut callers, mut before, mut after) = (Vec::new(), Vec::new(), Vec::new());
     let mut failed = false;
     for line in text.lines() {
@@ -99,6 +101,7 @@ pub fn parse_check_record(text: &str) -> CheckRecord {
             "dangling" => set_once(&mut dangling, value),
             "batch_id" => set_once(&mut batch_id, value),
             "clean_count" => set_once(&mut clean_count, value),
+            "refusal" => set_once(&mut refusal, value),
             "old_link_caller" => {
                 callers.push(value.to_string());
                 Ok(())
@@ -129,15 +132,16 @@ pub fn parse_check_record(text: &str) -> CheckRecord {
         return bad;
     };
     let at = at.filter(|t| !t.is_empty());
+    let refusal = refusal.filter(|t| !t.is_empty());
     if status == CheckStatus::Checked && (at.is_none() || unresolved.is_none() || ambiguous.is_none() || dangling.is_none()) {
         return bad;
     }
-    let batch = if batch_id.is_some() || clean_count.is_some() || !before.is_empty() || !after.is_empty() {
+    let batch = if batch_id.is_some() || clean_count.is_some() || !before.is_empty() || !after.is_empty() || refusal.is_some() {
         let Some(id) = batch_id.filter(|b| !b.is_empty()) else { return bad };
         let Ok(Some(clean)) = count(&clean_count) else { return bad };
         before.truncate(SAMPLE_LIMIT);
         after.truncate(SAMPLE_LIMIT);
-        Some(BatchRecord { batch_id: id, clean_count: clean, before, after })
+        Some(BatchRecord { batch_id: id, clean_count: clean, before, after, refusal })
     } else {
         None
     };
