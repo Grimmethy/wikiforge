@@ -542,6 +542,7 @@ impl fmt::Display for TextError {
 
 impl std::error::Error for TextError {}
 
+pub mod card_view;
 pub mod check_record;
 pub mod cli;
 pub mod link_migration;
