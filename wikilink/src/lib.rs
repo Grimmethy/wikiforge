@@ -463,6 +463,11 @@ impl Registry {
         self.canonical(slug).and_then(|c| self.pages.get(&c)).map(|s| s.as_str())
     }
 
+    /// Every registered slug (not the aliases), sorted.
+    pub fn slugs(&self) -> Vec<Slug> {
+        self.pages.keys().cloned().collect()
+    }
+
     pub fn slug_of(&self, page: &str) -> Option<&Slug> {
         self.by_page.get(page)
     }

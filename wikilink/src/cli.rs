@@ -3,13 +3,15 @@
 //!
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] [--reader none|invited|owner] resolve <slug[#heading]>
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks <slug>
+//!   wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks --page <kind>/<path>
+//!   wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks --all
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] validate
 //!
 //! Exit 0: answered, `"ok":true`. Exit 1: the link is well formed but there is nothing to read (unknown slug,
 //! page file missing or unreadable, heading missing). Exit 2: the call is wrong or the setup is (usage, a kind
 //! with no folder, registry unreadable or invalid). Every failure prints `{"ok":false,"error":<code>,...}`.
 
-use crate::resolver::{backlinks, json_str, resolve, ResolveError, Roots};
+use crate::resolver::{backlinks, backlinks_all, json_str, resolve, ResolveError, Roots};
 use crate::validate::validate;
 use crate::{Kind, Registry, Slug};
 use crate::migrate;
@@ -20,7 +22,7 @@ use crate::vault;
 use std::fs;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] [--reader none|invited|owner] resolve <slug[#heading]> | backlinks <slug> | validate | propose [--batches <folder> --ledger <file>] | review|approve|change|apply|restore --batch <id> | auto-apply | status | registry-build --out <file> [--registry <earlier file>] | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder>";
+const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] [--reader none|invited|owner] resolve <slug[#heading]> | backlinks <slug> | backlinks --page <kind>/<path> | backlinks --all | validate | propose [--batches <folder> --ledger <file>] | review|approve|change|apply|restore --batch <id> | auto-apply | status | registry-build --out <file> [--registry <earlier file>] | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder>";
 
 fn fail(code: i32, error: &str, detail: &str) -> (i32, String) {
     (code, format!("{{\"ok\":false,\"error\":{},\"detail\":{}}}", json_str(error), json_str(detail)))
@@ -42,10 +44,12 @@ struct Options {
     date: Option<String>,
     git_name: Option<String>,
     git_email: Option<String>,
+    page: Option<String>,
+    all: bool,
 }
 
 fn parse(args: &[String]) -> Result<Options, (i32, String)> {
-    let mut o = Options { registry: None, roots: Roots::new(), no_text: false, reader: None, words: Vec::new(), out: None, batches: None, ledger: None, batch: None, note: None, vault: None, copy_root: None, date: None, git_name: None, git_email: None };
+    let mut o = Options { registry: None, roots: Roots::new(), no_text: false, reader: None, words: Vec::new(), out: None, batches: None, ledger: None, batch: None, note: None, vault: None, copy_root: None, date: None, git_name: None, git_email: None, page: None, all: false };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -62,7 +66,8 @@ fn parse(args: &[String]) -> Result<Options, (i32, String)> {
                 o.roots.add(kind, PathBuf::from(dir));
             }
             "--no-text" => o.no_text = true,
-            flag @ ("--reader" | "--batches" | "--ledger" | "--batch" | "--note" | "--out" | "--vault" | "--copy-root" | "--date" | "--git-name" | "--git-email") => {
+            "--all" => o.all = true,
+            flag @ ("--reader" | "--batches" | "--ledger" | "--batch" | "--note" | "--out" | "--vault" | "--copy-root" | "--date" | "--git-name" | "--git-email" | "--page") => {
                 i += 1;
                 let v = args.get(i).ok_or_else(|| fail(2, "usage", &format!("{flag} needs a value")))?.clone();
                 match flag {
@@ -76,6 +81,7 @@ fn parse(args: &[String]) -> Result<Options, (i32, String)> {
                     "--copy-root" => o.copy_root = Some(PathBuf::from(v)),
                     "--date" => o.date = Some(v),
                     "--git-name" => o.git_name = Some(v),
+                    "--page" => o.page = Some(v),
                     _ => o.git_email = Some(v),
                 }
             }
@@ -113,6 +119,7 @@ fn run_checked(args: &[String]) -> Result<(i32, String), (i32, String)> {
     let registry = o.registry.as_ref().ok_or_else(|| fail(2, "usage", &format!("--registry is required; {USAGE}")))?;
     let (command, arg) = match o.words.as_slice() {
         [c] if c == "validate" || c == "propose" => (c.as_str(), ""),
+        [c] if c == "backlinks" && (o.page.is_some() || o.all) => (c.as_str(), ""),
         [c, a] if c != "validate" && c != "propose" => (c.as_str(), a.as_str()),
         _ => return Err(fail(2, "usage", USAGE)),
     };
@@ -134,9 +141,29 @@ fn run_checked(args: &[String]) -> Result<(i32, String), (i32, String)> {
             }
         },
         "backlinks" => {
-            let slug = match Slug::parse(arg) {
-                Ok(s) => s,
-                Err(_) => return Ok((2, ResolveError::BadLink(arg.to_string()).to_json())),
+            if (o.page.is_some() && o.all) || ((o.page.is_some() || o.all) && !arg.is_empty()) {
+                return Err(fail(2, "usage", "backlinks takes one of <slug>, --page <kind>/<path> or --all"));
+            }
+            if o.all {
+                let (map, unreadable) = backlinks_all(&reg, &o.roots);
+                let each = map
+                    .iter()
+                    .map(|(slug, list)| format!("{}:[{}]", json_str(slug.as_str()), list.iter().map(|b| b.to_json()).collect::<Vec<_>>().join(",")))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let bad = unreadable.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(",");
+                return Ok((0, format!("{{\"ok\":true,\"backlinks\":{{{}}},\"unreadable\":[{}]}}", each, bad)));
+            }
+            let slug = match &o.page {
+                // The page named by its id: its own slug, so the answer is the one `backlinks <slug>` gives.
+                Some(page) => match reg.slug_of(page) {
+                    Some(s) => s.clone(),
+                    None => return Ok((1, ResolveError::UnknownSlug(page.clone()).to_json())),
+                },
+                None => match Slug::parse(arg) {
+                    Ok(s) => s,
+                    Err(_) => return Ok((2, ResolveError::BadLink(arg.to_string()).to_json())),
+                },
             };
             let canon = match reg.canonical(&slug) {
                 Some(c) => c,
