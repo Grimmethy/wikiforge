@@ -167,23 +167,150 @@ fn non_empty(s: &str) -> Option<String> {
     }
 }
 
+/// The opening of a fenced code block on `line`: its character (`` ` `` or `~`) and length. Up to three spaces of
+/// indent, at least three of the character, and (for backticks) no backtick in the rest of the line.
+fn fence_open(line: &str) -> Option<(u8, usize)> {
+    let t = line.trim_end_matches('\r');
+    let rest = t.trim_start_matches(' ');
+    if t.len() - rest.len() > 3 {
+        return None;
+    }
+    let c = *rest.as_bytes().first()?;
+    if c != b'`' && c != b'~' {
+        return None;
+    }
+    let n = rest.bytes().take_while(|b| *b == c).count();
+    if n < 3 || (c == b'`' && rest[n..].contains('`')) {
+        return None;
+    }
+    Some((c, n))
+}
+
+/// Whether `line` closes a fence opened with `c` repeated `n` times: up to three spaces of indent, at least `n` of
+/// the same character, and nothing else but white space.
+fn fence_close(line: &str, c: u8, n: usize) -> bool {
+    let t = line.trim_end_matches('\r');
+    let rest = t.trim_start_matches(' ');
+    if t.len() - rest.len() > 3 {
+        return false;
+    }
+    let run = rest.bytes().take_while(|b| *b == c).count();
+    run >= n && rest[run..].trim().is_empty()
+}
+
+/// Where the code span that opens with a run of `n` backticks ending at `from` ends (just after its closing run of
+/// exactly `n`). A span stays inside its paragraph: a blank line or the start of a fence ends the search.
+fn span_end(text: &str, from: usize, n: usize) -> Option<usize> {
+    let b = text.as_bytes();
+    let mut i = from;
+    while i < b.len() {
+        match b[i] {
+            b'`' => {
+                let run = b[i..].iter().take_while(|x| **x == b'`').count();
+                if run == n {
+                    return Some(i + run);
+                }
+                i += run;
+            }
+            b'\n' => {
+                let next = &text[i + 1..];
+                let line = next.split('\n').next().unwrap_or("");
+                if line.trim().is_empty() || fence_open(line).is_some() {
+                    return None;
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// `text` with every inline code span and fenced code block blanked to spaces (line ends kept), so offsets are unchanged.
+fn blank_code(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = b.to_vec();
+    let mut blank = |from: usize, to: usize| {
+        for x in &mut out[from..to] {
+            if *x != b'\n' {
+                *x = b' ';
+            }
+        }
+    };
+    let mut fence: Option<(u8, usize)> = None;
+    let mut i = 0;
+    while i < b.len() {
+        let mid_line = i > 0 && b[i - 1] != b'\n';
+        let le = text[i..].find('\n').map(|n| i + n).unwrap_or(b.len());
+        if !mid_line {
+            let line = &text[i..le];
+            if let Some((c, n)) = fence {
+                blank(i, le);
+                if fence_close(line, c, n) {
+                    fence = None;
+                }
+                i = le + 1;
+                continue;
+            }
+            if let Some(f) = fence_open(line) {
+                fence = Some(f);
+                blank(i, le);
+                i = le + 1;
+                continue;
+            }
+        }
+        let mut j = i;
+        let mut jumped = false;
+        while j < le {
+            match b[j] {
+                b'\\' => j += 2,
+                b'`' => {
+                    let n = b[j..].iter().take_while(|x| **x == b'`').count();
+                    match span_end(text, j + n, n) {
+                        Some(end) => {
+                            blank(j, end);
+                            i = end;
+                            jumped = true;
+                            break;
+                        }
+                        None => j += n,
+                    }
+                }
+                _ => j += 1,
+            }
+        }
+        if !jumped {
+            i = le + 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_string())
+}
+
 /// Finds every link in `text`, in order. A `[[` with no `]]` before the end of the line,
-/// or with another `[` inside, is not a link.
+/// or with another `[` inside, is not a link. Text in an inline code span (backtick runs) or a fenced code block
+/// (``` or ~~~, closed as CommonMark says) is not read, so a reader sees the same links the callers count.
 pub fn parse_links(text: &str) -> Vec<Link> {
+    let blanked;
+    let scan: &str = if text.contains('`') || text.contains('~') {
+        blanked = blank_code(text);
+        &blanked
+    } else {
+        text
+    };
     let mut links = Vec::new();
     let mut from = 0;
-    while let Some(rel) = text[from..].find("[[") {
+    while let Some(rel) = scan[from..].find("[[") {
         let open = from + rel;
         let inner_start = open + 2;
-        let line_end = text[inner_start..].find('\n').map(|n| inner_start + n).unwrap_or(text.len());
-        let close = match text[inner_start..line_end].find("]]") {
+        let line_end = scan[inner_start..].find('\n').map(|n| inner_start + n).unwrap_or(scan.len());
+        let close = match scan[inner_start..line_end].find("]]") {
             Some(c) => inner_start + c,
             None => {
                 from = inner_start;
                 continue;
             }
         };
-        let inner = &text[inner_start..close];
+        let inner = &scan[inner_start..close];
         if inner.contains('[') {
             from = inner_start;
             continue;
@@ -506,6 +633,59 @@ mod tests {
         let links = parse_links("[[a [[skill/b]]");
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].target, Target::Slug(slug("skill/b")));
+    }
+
+    fn targets(text: &str) -> Vec<String> {
+        parse_links(text).iter().map(|l| l.raw.clone()).collect()
+    }
+
+    #[test]
+    fn an_inline_code_span_is_not_a_link() {
+        assert!(parse_links("see `[[skill/a]]` here").is_empty());
+        assert!(parse_links("see ``[[skill/a]] with a ` tick`` here").is_empty());
+        assert!(parse_links("a `x\ny [[skill/a]] z` b").is_empty(), "a span may run over a line end");
+    }
+
+    #[test]
+    fn a_real_link_next_to_a_code_span_is_still_read_with_its_own_offsets() {
+        let text = "`[[skill/a]]` and [[skill/b]] and `[[skill/c]]`";
+        let links = parse_links(text);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].raw, "[[skill/b]]");
+        assert_eq!(&text[links[0].start..links[0].end], "[[skill/b]]");
+        assert_eq!(targets("é `[[skill/a]]` é [[skill/b]]"), vec!["[[skill/b]]"]);
+    }
+
+    #[test]
+    fn a_backtick_run_that_never_closes_or_is_escaped_is_plain_text() {
+        assert_eq!(targets("a ` b [[skill/a]]"), vec!["[[skill/a]]"]);
+        assert_eq!(targets("a ``x` [[skill/a]] y`` z [[skill/b]]"), vec!["[[skill/b]]"], "only a run of the same length closes");
+        assert_eq!(targets("a \\`[[skill/a]]\\` b"), vec!["[[skill/a]]"], "an escaped backtick opens nothing");
+        assert_eq!(targets("`a ``[[skill/a]]`` b` [[skill/b]]"), vec!["[[skill/b]]"], "a longer run inside does not close it");
+        assert!(parse_links("[[skill/a `x\ny` ]]").is_empty(), "a span over a line end does not join the link's lines");
+        assert_eq!(targets("`a`\n\n`b [[skill/a]]\n\nc` [[skill/b]]"), vec!["[[skill/a]]", "[[skill/b]]"], "a blank line ends a span");
+    }
+
+    #[test]
+    fn a_fenced_block_is_not_read_for_links() {
+        assert_eq!(targets("[[skill/a]]\n```\n[[skill/b]]\n```\n[[skill/c]]"), vec!["[[skill/a]]", "[[skill/c]]"]);
+        assert_eq!(targets("~~~rust\n[[skill/b]]\n~~~\n[[skill/c]]"), vec!["[[skill/c]]"]);
+        assert_eq!(targets("   ```text\n[[skill/b]]\n   ```\n[[skill/c]]"), vec!["[[skill/c]]"], "up to three spaces of indent");
+    }
+
+    #[test]
+    fn a_fence_closes_only_by_the_same_character_and_at_least_as_long() {
+        assert_eq!(targets("````\n```\n[[skill/a]]\n```\n[[skill/b]]\n````\n[[skill/c]]"), vec!["[[skill/c]]"]);
+        assert_eq!(targets("```\n~~~\n[[skill/a]]\n~~~\n```\n[[skill/b]]"), vec!["[[skill/b]]"]);
+        assert_eq!(targets("```\n[[skill/a]]\n``` not a close\n[[skill/b]]\n```\n[[skill/c]]"), vec!["[[skill/c]]"]);
+        assert_eq!(targets("```\n[[skill/a]]\n[[skill/b]]"), Vec::<String>::new(), "an unclosed fence runs to the end");
+    }
+
+    #[test]
+    fn a_line_that_only_looks_like_a_fence_opens_nothing() {
+        assert_eq!(targets("    ```\n[[skill/a]]"), vec!["[[skill/a]]"], "four spaces of indent is not a fence");
+        assert_eq!(targets("``` `x`\n[[skill/a]]"), vec!["[[skill/a]]"], "a backtick in the info string of a backtick fence");
+        assert_eq!(targets("~~ x\n[[skill/a]]"), vec!["[[skill/a]]"], "two characters are not a fence");
     }
 
     #[test]
