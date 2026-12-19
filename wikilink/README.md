@@ -8,12 +8,15 @@ Links: `[[slug]]`, `[[slug|title]]`, `[[slug#heading]]`. A slug is kind-prefixed
 ```
 wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] resolve <slug[#heading]>
 wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks <slug>
+wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks --page <kind>/<path>
+wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks --all
 ```
 
 - `--registry` is the saved slug registry (`Registry::to_text`). `--root` names the folder that holds the pages of a kind.
 - A page id is `<kind>/<path under that kind's folder>`; pages are the `.md` files below a folder (folders whose name starts with a dot and symbolic links are skipped).
 - `resolve` answers the canonical slug (an alias is followed), the page id and path, the title (front matter `title:`, else the first `# ` heading, else the file name), the text (the whole page, or the section under the heading) and the backlinks (each with page, slug, kind and line).
 - Exit 0: answered. Exit 1: nothing to read (unknown slug, page file missing or unreadable, heading missing). Exit 2: the call or the setup is wrong (usage, a kind with no folder, registry unreadable or invalid). Every failure prints `{"ok":false,"error":<code>,...}`; the codes are `unknown-slug`, `page-missing`, `page-unreadable`, `heading-missing`, `bad-link`, `no-root-for-kind`, `usage`, `registry-unreadable`, `registry-invalid`.
+- `backlinks --page <kind>/<path>` takes the page by its id (as `resolve` prints it under `page`, for example `vault/b.md`) and answers exactly what `backlinks <slug>` answers for that page's slug; a path that names no registered page is the `unknown-slug` error (exit 1) with the path in `detail`. `backlinks --all` answers one JSON line, `{"ok":true,"backlinks":{"<slug>":[...],...},"unreadable":[...]}`, with one key per registered slug (an empty list when nothing links to it), each list the same as `backlinks <slug>`, from one scan of the folders. Giving a slug together with `--page` or `--all`, or both flags, is a usage error (exit 2).
 - A folder that cannot be read while looking for backlinks is listed under `unreadable`; it does not stop the answer.
 - The old bare form `[[note-name]]` is resolved too: `resolve Some Note` finds the registered page whose file name is that (case ignored, spaces as hyphens). The memory kind is searched first; if it has a page of that name only those count, otherwise every kind is searched. More than one page is `ambiguous` (exit 1, the candidates listed with slug and page); none is `unknown-name` (exit 1). Pages with no slug in the registry are not candidates. A bare link that names exactly one page also counts as a backlink. Empty text or text with a bracket or pipe is `bad-link` (exit 2).
 

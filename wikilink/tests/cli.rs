@@ -169,3 +169,100 @@ fn kinds_in_roots_match_the_crate() {
         assert_eq!(code, 1, "{kind:?}: {out}");
     }
 }
+
+// ---- backlinks --page and backlinks --all (FF-13) ----
+
+#[test]
+fn backlinks_by_page_path_answers_exactly_what_the_slug_form_answers() {
+    let (_t, p) = setup();
+    let (code, by_slug) = run(&with(&p, &["backlinks", "vault/a"]));
+    let (code2, by_page) = run(&with(&p, &["backlinks", "--page", "vault/a.md"]));
+    assert_eq!((code, code2), (0, 0));
+    assert_eq!(by_page, by_slug);
+    assert!(by_page.contains("\"page\":\"vault/b.md\""), "{by_page}");
+}
+
+#[test]
+fn backlinks_by_page_path_for_a_page_nobody_links_to_is_an_empty_list() {
+    let (_t, p) = setup();
+    let (code, out) = run(&with(&p, &["backlinks", "--page", "vault/b.md"]));
+    assert_eq!(code, 0);
+    assert_eq!(out, "{\"ok\":true,\"slug\":\"vault/b\",\"backlinks\":[],\"unreadable\":[]}");
+}
+
+#[test]
+fn backlinks_by_a_page_path_no_page_has_is_the_unknown_slug_error_naming_the_path() {
+    let (_t, p) = setup();
+    let (code, out) = run(&with(&p, &["backlinks", "--page", "vault/nowhere.md"]));
+    assert_eq!(code, 1);
+    assert!(out.starts_with("{\"ok\":false,\"error\":\"unknown-slug\""), "{out}");
+    assert!(out.contains("vault/nowhere.md"), "{out}");
+}
+
+#[test]
+fn backlinks_all_answers_every_registered_page_in_one_line_matching_the_single_calls() {
+    let (_t, p) = setup();
+    let (code, all) = run(&with(&p, &["backlinks", "--all"]));
+    assert_eq!(code, 0);
+    assert!(!all.contains('\n'));
+    let (_, a) = run(&with(&p, &["backlinks", "vault/a"]));
+    let (_, b) = run(&with(&p, &["backlinks", "vault/b"]));
+    let list_of = |one: &str| one.split("\"backlinks\":").nth(1).unwrap().split(",\"unreadable\"").next().unwrap().to_string();
+    let expect = format!(
+        "{{\"ok\":true,\"backlinks\":{{\"vault/a\":{},\"vault/b\":{}}},\"unreadable\":[]}}",
+        list_of(&a),
+        list_of(&b)
+    );
+    assert_eq!(all, expect);
+    assert!(all.contains("\"vault/b\":[]"), "{all}");
+}
+
+#[test]
+fn backlinks_all_credits_an_alias_link_to_the_canonical_slug_and_skips_self_links() {
+    let t = Tmp::new();
+    t.write("vault/a.md", "# A\n[[vault/a]] itself\n");
+    t.write("vault/b.md", "# B\n[[vault/old]]\n");
+    let mut reg = Registry::new();
+    reg.register(slug("vault/a"), "vault/a.md").unwrap();
+    reg.register(slug("vault/b"), "vault/b.md").unwrap();
+    reg.add_alias(slug("vault/old"), "vault/a.md").unwrap();
+    let file = t.write("registry.txt", &reg.to_text());
+    let p = vec!["--registry".to_string(), file.display().to_string(), "--root".to_string(), format!("vault={}", t.0.join("vault").display())];
+    let (code, out) = run(&with(&p, &["backlinks", "--all"]));
+    assert_eq!(code, 0);
+    assert_eq!(
+        out,
+        "{\"ok\":true,\"backlinks\":{\"vault/a\":[{\"page\":\"vault/b.md\",\"slug\":\"vault/b\",\"kind\":\"vault\",\"line\":2}],\"vault/b\":[]},\"unreadable\":[]}"
+    );
+}
+
+#[test]
+fn backlinks_all_ignores_links_in_code_and_lists_an_unreadable_folder_while_answering_the_rest() {
+    let t = Tmp::new();
+    t.write("vault/a.md", "# A\n");
+    t.write("vault/b.md", "# B\n`[[vault/a]]` and [[vault/a]]\n");
+    let mut reg = Registry::new();
+    reg.register(slug("vault/a"), "vault/a.md").unwrap();
+    reg.register(slug("vault/b"), "vault/b.md").unwrap();
+    let file = t.write("registry.txt", &reg.to_text());
+    // the doc root names a folder that does not exist: it is listed as unreadable, the vault is still answered
+    let p = vec![
+        "--registry".to_string(), file.display().to_string(),
+        "--root".to_string(), format!("vault={}", t.0.join("vault").display()),
+        "--root".to_string(), format!("doc={}", t.0.join("missing").display()),
+    ];
+    let (code, out) = run(&with(&p, &["backlinks", "--all"]));
+    assert_eq!(code, 0);
+    assert!(out.contains("\"vault/a\":[{\"page\":\"vault/b.md\",\"slug\":\"vault/b\",\"kind\":\"vault\",\"line\":2}]"), "{out}");
+    assert!(!out.contains("\"unreadable\":[]"), "{out}");
+}
+
+#[test]
+fn backlinks_with_a_slug_and_a_flag_or_both_flags_is_a_usage_error() {
+    let (_t, p) = setup();
+    for rest in [&["backlinks", "--all", "vault/a"][..], &["backlinks", "--page", "vault/a.md", "vault/a"][..], &["backlinks", "--page", "vault/a.md", "--all"][..], &["backlinks"][..]] {
+        let (code, out) = run(&with(&p, rest));
+        assert_eq!(code, 2, "{rest:?}: {out}");
+        assert!(out.contains("usage"), "{out}");
+    }
+}

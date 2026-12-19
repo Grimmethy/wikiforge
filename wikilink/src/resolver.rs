@@ -6,6 +6,7 @@
 //! root, except inside folders whose name starts with a dot; symbolic links are not followed.
 
 use crate::{parse_links, Kind, Registry, Slug, Target};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::ErrorKind;
@@ -259,14 +260,28 @@ pub fn backlinks(reg: &Registry, roots: &Roots, target: &Slug) -> (Vec<Backlink>
         Some(c) => c,
         None => return (Vec::new(), Vec::new()),
     };
-    let own_page = reg.page_of(&canon).map(str::to_string);
+    let (all, unreadable) = scan_backlinks(reg, roots, Some(&canon));
+    (all.into_iter().map(|(_, b)| b).collect(), unreadable)
+}
+
+/// The backlinks of every registered page from ONE scan of the folders: each registered slug is a key (a page nobody links to has an empty list).
+/// Each list is what `backlinks` answers for that slug. Also returns the unreadable folders and files.
+pub fn backlinks_all(reg: &Registry, roots: &Roots) -> (BTreeMap<Slug, Vec<Backlink>>, Vec<String>) {
+    let (found, unreadable) = scan_backlinks(reg, roots, None);
+    let mut out: BTreeMap<Slug, Vec<Backlink>> = reg.slugs().into_iter().map(|s| (s, Vec::new())).collect();
+    for (target, b) in found {
+        out.entry(target).or_default().push(b);
+    }
+    (out, unreadable)
+}
+
+/// One scan: every link that names a registered page, as (canonical target, link). With `only` set, just the links to that slug.
+fn scan_backlinks(reg: &Registry, roots: &Roots, only: Option<&Slug>) -> (Vec<(Slug, Backlink)>, Vec<String>) {
     let (pages, mut unreadable) = scan_pages(roots);
     let index = BareIndex::build(reg, &pages);
     let mut found = Vec::new();
     for page in pages {
-        if Some(&page.id) == own_page.as_ref() {
-            continue;
-        }
+        let own = reg.slug_of(&page.id).and_then(|s| reg.canonical(s));
         let bytes = match fs::read(&page.path) {
             Ok(b) => b,
             Err(_) => {
@@ -283,14 +298,22 @@ pub fn backlinks(reg: &Registry, roots: &Roots, target: &Slug) -> (Vec<Backlink>
                     _ => None,
                 },
             };
-            if target.as_ref() == Some(&canon) {
-                found.push(Backlink {
+            let target = match target {
+                Some(t) => t,
+                None => continue,
+            };
+            if own.as_ref() == Some(&target) || only.map_or(false, |o| o != &target) {
+                continue;
+            }
+            found.push((
+                target,
+                Backlink {
                     page: page.id.clone(),
                     slug: reg.slug_of(&page.id).map(|s| s.as_str().to_string()),
                     kind: page.kind.prefix().to_string(),
                     line: line_of(&text, link.start),
-                });
-            }
+                },
+            ));
         }
     }
     (found, unreadable)
