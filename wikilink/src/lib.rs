@@ -547,6 +547,7 @@ pub mod cli;
 pub mod link_migration;
 pub mod migrate;
 pub mod propose;
+pub mod record_writer;
 pub mod registry_build;
 pub mod resolver;
 pub mod trust;
