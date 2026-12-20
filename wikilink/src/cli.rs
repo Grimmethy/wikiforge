@@ -8,6 +8,8 @@
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks --page <kind>/<path>
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks --all
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] validate
+//!   wikilink --registry <file> --root <kind>=<folder> [--root ...] --packages <folder> --profession <id> package-add <slug> | [--reader ...] package-load
+//!   wikilink --registry <file> --packages <folder> --profession <id> package-remove <slug>
 //!
 //! Exit 0: answered, `"ok":true`. Exit 1: the link is well formed but there is nothing to read (unknown slug,
 //! page file missing or unreadable, heading missing). Exit 2: the call is wrong or the setup is (usage, a kind
@@ -17,6 +19,7 @@ use crate::resolver::{backlinks, backlinks_all, json_str, resolve, root_name_ok,
 use crate::validate::validate;
 use crate::{Kind, Registry, Slug};
 use crate::migrate;
+use crate::package;
 use crate::propose::propose;
 use crate::registry_build;
 use crate::trust::{resolve_for, Reader};
@@ -24,7 +27,7 @@ use crate::vault;
 use std::fs;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] [--reader none|invited|owner] resolve <slug[#heading]> | backlinks <slug> | backlinks --page <kind>/<path> | backlinks --all | validate | propose [--batches <folder> --ledger <file>] | review|approve|change|apply|restore --batch <id> | auto-apply | status | registry-build --out <file> [--registry <earlier file>] | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder>";
+const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] [--reader none|invited|owner] resolve <slug[#heading]> | backlinks <slug> | backlinks --page <kind>/<path> | backlinks --all | validate | propose [--batches <folder> --ledger <file>] | review|approve|change|apply|restore --batch <id> | auto-apply | status | registry-build --out <file> [--registry <earlier file>] | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder> | package-add <slug>|package-remove <slug>|package-load --packages <folder> --profession <id>";
 
 fn fail(code: i32, error: &str, detail: &str) -> (i32, String) {
     (code, format!("{{\"ok\":false,\"error\":{},\"detail\":{}}}", json_str(error), json_str(detail)))
@@ -48,10 +51,12 @@ struct Options {
     git_email: Option<String>,
     page: Option<String>,
     all: bool,
+    packages: Option<PathBuf>,
+    profession: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<Options, (i32, String)> {
-    let mut o = Options { registry: None, roots: Roots::new(), no_text: false, reader: None, words: Vec::new(), out: None, batches: None, ledger: None, batch: None, note: None, vault: None, copy_root: None, date: None, git_name: None, git_email: None, page: None, all: false };
+    let mut o = Options { registry: None, roots: Roots::new(), no_text: false, reader: None, words: Vec::new(), out: None, batches: None, ledger: None, batch: None, note: None, vault: None, copy_root: None, date: None, git_name: None, git_email: None, page: None, all: false, packages: None, profession: None };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -74,7 +79,7 @@ fn parse(args: &[String]) -> Result<Options, (i32, String)> {
             }
             "--no-text" => o.no_text = true,
             "--all" => o.all = true,
-            flag @ ("--reader" | "--batches" | "--ledger" | "--batch" | "--note" | "--out" | "--vault" | "--copy-root" | "--date" | "--git-name" | "--git-email" | "--page") => {
+            flag @ ("--reader" | "--batches" | "--ledger" | "--batch" | "--note" | "--out" | "--vault" | "--copy-root" | "--date" | "--git-name" | "--git-email" | "--page" | "--packages" | "--profession") => {
                 i += 1;
                 let v = args.get(i).ok_or_else(|| fail(2, "usage", &format!("{flag} needs a value")))?.clone();
                 match flag {
@@ -89,6 +94,8 @@ fn parse(args: &[String]) -> Result<Options, (i32, String)> {
                     "--date" => o.date = Some(v),
                     "--git-name" => o.git_name = Some(v),
                     "--page" => o.page = Some(v),
+                    "--packages" => o.packages = Some(PathBuf::from(v)),
+                    "--profession" => o.profession = Some(v),
                     _ => o.git_email = Some(v),
                 }
             }
@@ -124,6 +131,9 @@ fn run_checked(args: &[String]) -> Result<(i32, String), (i32, String)> {
         return run_registry_build(&o);
     }
     let registry = o.registry.as_ref().ok_or_else(|| fail(2, "usage", &format!("--registry is required; {USAGE}")))?;
+    if o.words.first().is_some_and(|c| c.starts_with("package-")) {
+        return run_package(&o, &load_registry(registry)?);
+    }
     let (command, arg) = match o.words.as_slice() {
         [c] if c == "validate" || c == "propose" => (c.as_str(), ""),
         [c] if c == "backlinks" && (o.page.is_some() || o.all) => (c.as_str(), ""),
@@ -197,6 +207,29 @@ fn run_vault(o: &Options) -> Result<(i32, String), (i32, String)> {
     let email = o.git_email.clone().unwrap_or_else(|| "wikilink@localhost".to_string());
     match vault::secure(vault, copy_root, &date, &name, &email) {
         Ok(outcome) => Ok((0, outcome.to_json())),
+        Err(e) => Ok((e.exit_code(), e.to_json())),
+    }
+}
+
+/// The package commands: the pages a profession carries, in one file per profession under `--packages`.
+fn run_package(o: &Options, reg: &Registry) -> Result<(i32, String), (i32, String)> {
+    let folder = o.packages.as_ref().ok_or_else(|| fail(2, "usage", "--packages <folder> is required"))?;
+    let profession = o.profession.as_ref().ok_or_else(|| fail(2, "usage", "--profession <id> is required"))?;
+    let slug = |text: &str| Slug::parse(text).map_err(|_| (2, ResolveError::BadLink(text.to_string()).to_json()));
+    let answer = match o.words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["package-add", link] => package::add(reg, &o.roots, folder, profession, &slug(link)?),
+        ["package-remove", link] => package::remove(reg, folder, profession, &slug(link)?),
+        ["package-load"] => {
+            let reader = match &o.reader {
+                None => Reader::Owner,
+                Some(name) => Reader::parse(name).ok_or_else(|| fail(2, "usage", &format!("--reader {name}: expected none, invited or owner")))?,
+            };
+            package::load(reg, &o.roots, folder, profession, reader)
+        }
+        _ => return Err(fail(2, "usage", USAGE)),
+    };
+    match answer {
+        Ok(json) => Ok((0, json)),
         Err(e) => Ok((e.exit_code(), e.to_json())),
     }
 }

@@ -548,6 +548,7 @@ pub mod check_record;
 pub mod cli;
 pub mod link_migration;
 pub mod migrate;
+pub mod package;
 pub mod propose;
 pub mod record_writer;
 pub mod registry_build;

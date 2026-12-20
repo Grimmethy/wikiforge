@@ -76,3 +76,15 @@ Anything that sends a page outside (to a chat, a profession, another person) ask
 - To tell same-named pages apart, give at least one of the folders a name. Do this before the first `registry-build`: a page id
   that changes gets a new slug, and the old record is listed under `gone`.
 - A single folder given without a name has the same page ids and slugs as before.
+
+## Profession context packages
+
+`--packages <folder> --profession <id>` names one package, the file `<folder>/<id>.package`: one `skill<TAB>name`, any number of
+`rule<TAB>text` and `page<TAB>slug` lines. A profession id is lowercase letters, digits, `-`, `_` and `.`, not starting with a dot.
+
+- `package-add <slug>` adds a page that can be read now; `package-remove <slug>` takes one out. An alias counts as its page.
+- `package-load` answers the skill, the rules and, for each page, its title, one-line summary (`summary:` in the front matter,
+  else the first line of plain text) and trust level. No page text: `resolve <slug>` loads a full page when it is needed.
+  Without `--reader` the reader is the owner; `--reader none` or `invited` gets no summary of a page they may not read.
+- A listed page that cannot be read stays listed with `"readable":false` and the reason, and counts in `unreadable`.
+- The skill and the standing rules have no command yet: edit their lines in the file.
