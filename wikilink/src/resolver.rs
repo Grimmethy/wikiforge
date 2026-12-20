@@ -56,6 +56,11 @@ impl Roots {
     pub fn is_empty(&self) -> bool {
         self.roots.is_empty()
     }
+
+    /// Every folder in the order given: its kind, its name (empty when it has none) and its path.
+    pub fn entries(&self) -> impl Iterator<Item = (Kind, &str, &Path)> {
+        self.roots.iter().map(|(k, n, d)| (*k, n.as_str(), d.as_path()))
+    }
 }
 
 /// The path a page id would have in each folder that covers it, in the order the folders were given.

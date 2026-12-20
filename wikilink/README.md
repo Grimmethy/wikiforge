@@ -62,7 +62,6 @@ A page says how open it is in its front matter: `trust: open`, `trust: invite` o
 
 Anything that sends a page outside (to a chat, a profession, another person) asks for the reader it is sending to. This module only answers; the outgoing filter that calls it is a separate item. An unknown `--reader` value is refused (exit 2) and returns nothing.
 
-
 ## Several folders of one kind
 
 `--root` can repeat for one kind, and every command scans all of those folders.
@@ -105,3 +104,16 @@ package, listed, never opened or cited) and `missing` (opened or cited, not in t
 
 An addition or removal that cannot be written to the history is refused. A load or open that cannot be written still answers,
 with `"recorded":false` and why.
+
+## The link card's records
+
+`validate`, `propose` and the batch commands (`approve`, `change`, `apply`, `restore`, `auto-apply`) take
+`--records <folder>`. The run then writes one record per page-id prefix (`<kind>.record` for the unnamed folders of a kind,
+which are counted together; `<kind>-<name>.record` for a named one): counts, the time of the check,
+and the batch waiting for an answer. A refused `approve` or `change` is written beside its batch. A folder that cannot be
+read, or a check that cannot load its registry, is recorded as unchecked with the time of the last check that read it.
+Give `validate` the `--ledger` too, so a batch answered elsewhere leaves the card. `--old-callers <name,name>` says which callers still use the old link code (an empty value says none).
+
+    wikilink --records <folder> --root <kind>=<folder> [--root ...] card
+
+prints the card as one JSON line: `folders` (state, time, counts), `callers` and at most one `batch`.
