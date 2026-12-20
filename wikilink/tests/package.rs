@@ -35,6 +35,13 @@ impl World {
         let folder = self.t.0.join("packages").display().to_string();
         let mut args = vec!["--packages", folder.as_str(), "--profession", profession];
         args.extend_from_slice(tail);
+        // These tests are about the package, not who asked: an addition says a person did, a load that it was a chat.
+        if tail.contains(&"package-add") {
+            args.extend(["--by", "person", "--reason", "owner-request", "--note", "For the work."]);
+        }
+        if tail.contains(&"package-load") {
+            args.extend(["--source", "chat"]);
+        }
         self.call(&args, true)
     }
 
@@ -55,7 +62,7 @@ fn a_load_gives_titles_and_summaries_of_the_added_pages_and_no_text() {
     assert_eq!(code, 0, "{ans}");
     assert_eq!(
         ans,
-        "{\"ok\":true,\"profession\":\"developer\",\"skill\":null,\"rules\":[],\"unreadable\":0,\"pages\":[\
+        "{\"ok\":true,\"profession\":\"developer\",\"skill\":null,\"rules\":[],\"unreadable\":0,\"recorded\":true,\"pages\":[\
 {\"slug\":\"doc/beta\",\"readable\":true,\"title\":\"Beta\",\"summary\":\"The first plain line of beta.\",\"trust\":\"closed\",\"restricted\":false},\
 {\"slug\":\"doc/alpha\",\"readable\":true,\"title\":\"Alpha\",\"summary\":\"What alpha is\",\"trust\":\"open\",\"restricted\":false}]}"
     );

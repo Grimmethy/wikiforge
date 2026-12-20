@@ -82,9 +82,26 @@ Anything that sends a page outside (to a chat, a profession, another person) ask
 `--packages <folder> --profession <id>` names one package, the file `<folder>/<id>.package`: one `skill<TAB>name`, any number of
 `rule<TAB>text` and `page<TAB>slug` lines. A profession id is lowercase letters, digits, `-`, `_` and `.`, not starting with a dot.
 
-- `package-add <slug>` adds a page that can be read now; `package-remove <slug>` takes one out. An alias counts as its page.
-- `package-load` answers the skill, the rules and, for each page, its title, one-line summary (`summary:` in the front matter,
+- `package-add <slug> --by <who> --reason <why> --note "<one sentence>"` adds a page that can be read now; `package-remove <slug>`
+  takes one out (it may say `--by`, `--reason` and `--note` too). An alias counts as its page.
+- `package-load --source <where>` answers the skill, the rules and, for each page, its title, one-line summary (`summary:` in the front matter,
   else the first line of plain text) and trust level. No page text: `resolve <slug>` loads a full page when it is needed.
   Without `--reader` the reader is the owner; `--reader none` or `invited` gets no summary of a page they may not read.
 - A listed page that cannot be read stays listed with `"readable":false` and the reason, and counts in `unreadable`.
 - The skill and the standing rules have no command yet: edit their lines in the file.
+
+## Link history per profession
+
+`<folder>/<id>.history` is an append-only file beside the package: one line per event (`added`, `removed`, `listed`, `opened`,
+`cited`). It is not a page and no load reads it. No model call is made and nothing is counted until asked.
+
+- who (`--by`): `person`, `system`, `handoff`, `skill`
+- why (`--reason`): `owner-request`, `needed-for-work`, `found-missing`, `handed-over`, `used-by-skill`
+- where (`--source`): `chat`, `worker`, `terminal`
+
+`package-load` records each page it shows as listed; `package-open <slug>` loads a full page and records it as opened;
+`package-cite <slug>` records a citation. `package-report` answers each page's totals and latest addition, `unused` (in the
+package, listed, never opened or cited) and `missing` (opened or cited, not in the package). It changes nothing.
+
+An addition or removal that cannot be written to the history is refused. A load or open that cannot be written still answers,
+with `"recorded":false` and why.

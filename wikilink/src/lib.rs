@@ -546,6 +546,7 @@ pub mod batch_actions;
 pub mod card_view;
 pub mod check_record;
 pub mod cli;
+pub mod history;
 pub mod link_migration;
 pub mod migrate;
 pub mod package;
