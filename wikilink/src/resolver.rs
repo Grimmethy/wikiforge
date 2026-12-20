@@ -1,8 +1,9 @@
 //! The shared resolver: turns a link (`slug` or `slug#heading`) into the page's title and text and the
 //! pages that link to it. One resolver for every caller; callers use the command line (`src/cli.rs`).
 //!
-//! Pages live under one folder per kind (`Roots`). A page id is `<kind>/<path under that kind's folder>`
-//! with `/` separators, and it is what the registry stores for a slug. Pages are the `.md` files below a
+//! Pages live under one or more folders per kind (`Roots`). A page id is `<kind>/<path under its folder>` with `/`
+//! separators (`<kind>/<name>/<path>` for a folder given a name), and it is what the registry stores for a slug. An id
+//! that two folders hold is a clash: it is reported and neither file is picked. Pages are the `.md` files below a
 //! root, except inside folders whose name starts with a dot; symbolic links are not followed.
 
 use crate::{parse_links, Kind, Registry, Slug, Target};
@@ -12,10 +13,26 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-/// The folder of each kind that holds its pages.
+/// The folders of each kind that hold its pages: (kind, name, folder). The name is empty for a folder given without one.
 #[derive(Clone, Debug, Default)]
 pub struct Roots {
-    roots: Vec<(Kind, PathBuf)>,
+    roots: Vec<(Kind, String, PathBuf)>,
+}
+
+/// Where the file of a page id is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Located {
+    /// The id is not `<kind>/<path>`, or no folder covers it.
+    NoRoot,
+    /// The one file, which may not exist when no folder has it.
+    One(PathBuf),
+    /// More than one folder has a file with this id.
+    Clash(Vec<PathBuf>),
+}
+
+/// True when `name` can name a folder inside a page id: lowercase letters, digits, `-`, `_` and `.`, not starting with a dot.
+pub fn root_name_ok(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.'))
 }
 
 impl Roots {
@@ -23,29 +40,89 @@ impl Roots {
         Roots::default()
     }
 
-    /// Adds (or replaces) the folder of `kind`.
+    /// Adds a folder of `kind`; the folders added before stay.
     pub fn add(&mut self, kind: Kind, dir: PathBuf) {
-        self.roots.retain(|(k, _)| *k != kind);
-        self.roots.push((kind, dir));
+        self.add_named(kind, "", dir);
+    }
+
+    /// Adds a folder of `kind` whose page ids are `<kind>/<name>/<path>`. The same folder given twice under one name is kept once.
+    pub fn add_named(&mut self, kind: Kind, name: &str, dir: PathBuf) {
+        let real = |d: &Path| fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf());
+        if !self.roots.iter().any(|(k, n, d)| *k == kind && n == name && real(d) == real(&dir)) {
+            self.roots.push((kind, name.to_string(), dir));
+        }
     }
 
     pub fn is_empty(&self) -> bool {
         self.roots.is_empty()
     }
+}
 
-    pub fn dir(&self, kind: Kind) -> Option<&Path> {
-        self.roots.iter().find(|(k, _)| *k == kind).map(|(_, d)| d.as_path())
+/// The path a page id would have in each folder that covers it, in the order the folders were given.
+pub fn candidate_paths(roots: &Roots, page: &str) -> Vec<PathBuf> {
+    let Some((kind_name, rest)) = page.split_once('/') else { return Vec::new() };
+    let Some(kind) = Kind::from_prefix(kind_name) else { return Vec::new() };
+    if rest.is_empty() || rest.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
+        return Vec::new();
+    }
+    roots
+        .roots
+        .iter()
+        .filter(|(k, _, _)| *k == kind)
+        .filter_map(|(_, name, dir)| {
+            let under = if name.is_empty() { Some(rest) } else { rest.strip_prefix(name.as_str()).and_then(|r| r.strip_prefix('/')) };
+            under.map(|u| dir.join(u))
+        })
+        .collect()
+}
+
+/// False only when nothing is at `path`: a file that cannot be looked at counts as there, so it is never passed over.
+fn may_exist(path: &Path) -> bool {
+    match fs::metadata(path) {
+        Ok(m) => !m.is_dir(),
+        Err(e) => !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
     }
 }
 
-/// The file of a page id, or None when the id names a kind that has no folder or is not `<kind>/<path>`.
-pub fn page_path(roots: &Roots, page: &str) -> Option<PathBuf> {
-    let (kind_name, rest) = page.split_once('/')?;
-    let dir = roots.dir(Kind::from_prefix(kind_name)?)?;
-    if rest.is_empty() || rest.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
-        return None;
+/// Finds the file of a page id among the folders that cover it.
+pub fn locate(roots: &Roots, page: &str) -> Located {
+    let mut all = candidate_paths(roots, page);
+    if all.is_empty() {
+        return Located::NoRoot;
     }
-    Some(dir.join(rest))
+    if all.len() > 1 {
+        let there: Vec<PathBuf> = all.iter().filter(|p| may_exist(p)).cloned().collect();
+        match there.len() {
+            0 => {}
+            1 => all = there,
+            _ => return Located::Clash(there),
+        }
+    }
+    Located::One(all.swap_remove(0))
+}
+
+/// The file of a page id, or None when no folder covers it or more than one folder has it.
+pub fn page_path(roots: &Roots, page: &str) -> Option<PathBuf> {
+    match locate(roots, page) {
+        Located::One(path) => Some(path),
+        _ => None,
+    }
+}
+
+/// The page ids held by more than one file among `pages` (from `scan_pages`), each with its files.
+pub fn clashes(pages: &[PageFile]) -> BTreeMap<String, Vec<String>> {
+    let mut by_id: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for p in pages {
+        by_id.entry(p.id.clone()).or_default().push(p.path.display().to_string());
+    }
+    by_id.retain(|_, files| files.len() > 1);
+    by_id
+}
+
+/// `clashes` as a JSON list of `{"page":...,"paths":[...]}`.
+pub fn clashes_json(clashes: &BTreeMap<String, Vec<String>>) -> String {
+    let each = clashes.iter().map(|(page, files)| format!("{{\"page\":{},\"paths\":{}}}", json_str(page), list_json(files))).collect::<Vec<_>>();
+    format!("[{}]", each.join(","))
 }
 
 /// The page's title: `title:` in a leading `---` block, else the first `# ` heading, else the file name without `.md`.
@@ -154,10 +231,10 @@ fn walk(kind: Kind, root: &Path, dir: &Path, rel: &str, pages: &mut Vec<PageFile
 pub fn scan_pages(roots: &Roots) -> (Vec<PageFile>, Vec<String>) {
     let mut pages = Vec::new();
     let mut unreadable = Vec::new();
-    let mut ordered: Vec<&(Kind, PathBuf)> = roots.roots.iter().collect();
-    ordered.sort_by_key(|(k, _)| *k);
-    for (kind, root) in ordered {
-        walk(*kind, root, root, "", &mut pages, &mut unreadable);
+    let mut ordered: Vec<&(Kind, String, PathBuf)> = roots.roots.iter().collect();
+    ordered.sort_by_key(|(k, _, _)| *k);
+    for (kind, name, root) in ordered {
+        walk(*kind, root, root, name, &mut pages, &mut unreadable);
     }
     (pages, unreadable)
 }
@@ -328,6 +405,8 @@ pub enum ResolveError {
     UnknownSlug(String),
     /// The slug's kind has no folder configured.
     NoRootForKind(String),
+    /// More than one folder has a file with the page's id, so neither is picked.
+    PageClash { slug: String, paths: Vec<String> },
     /// The registry names a page whose file is not there.
     PageMissing { slug: String, path: String },
     /// The page's file exists but could not be read.
@@ -346,6 +425,7 @@ impl ResolveError {
             ResolveError::BadLink(_) => "bad-link",
             ResolveError::UnknownSlug(_) => "unknown-slug",
             ResolveError::NoRootForKind(_) => "no-root-for-kind",
+            ResolveError::PageClash { .. } => "page-clash",
             ResolveError::PageMissing { .. } => "page-missing",
             ResolveError::Unreadable { .. } => "page-unreadable",
             ResolveError::HeadingMissing { .. } => "heading-missing",
@@ -357,7 +437,7 @@ impl ResolveError {
     /// 2 for what a caller must fix (bad input, a folder not configured), 1 for a page that is not there to read.
     pub fn exit_code(&self) -> i32 {
         match self {
-            ResolveError::BadLink(_) | ResolveError::NoRootForKind(_) => 2,
+            ResolveError::BadLink(_) | ResolveError::NoRootForKind(_) | ResolveError::PageClash { .. } => 2,
             _ => 1,
         }
     }
@@ -367,6 +447,7 @@ impl ResolveError {
             ResolveError::BadLink(t) => format!("\"link\":{}", json_str(t)),
             ResolveError::UnknownSlug(s) => format!("\"slug\":{}", json_str(s)),
             ResolveError::NoRootForKind(k) => format!("\"kind\":{}", json_str(k)),
+            ResolveError::PageClash { slug, paths } => format!("\"slug\":{},\"paths\":{}", json_str(slug), list_json(paths)),
             ResolveError::PageMissing { slug, path } => format!("\"slug\":{},\"path\":{}", json_str(slug), json_str(path)),
             ResolveError::Unreadable { path, detail } => format!("\"path\":{},\"detail\":{}", json_str(path), json_str(detail)),
             ResolveError::HeadingMissing { slug, heading } => format!("\"slug\":{},\"heading\":{}", json_str(slug), json_str(heading)),
@@ -433,7 +514,14 @@ pub fn resolve(reg: &Registry, roots: &Roots, link: &str) -> Result<Resolved, Re
         }
     };
     let page = reg.page_of(&canon).ok_or_else(|| ResolveError::UnknownSlug(canon.as_str().to_string()))?.to_string();
-    let path = page_path(roots, &page).ok_or_else(|| ResolveError::NoRootForKind(canon.kind().prefix().to_string()))?;
+    let path = match locate(roots, &page) {
+        Located::One(path) => path,
+        Located::NoRoot => return Err(ResolveError::NoRootForKind(canon.kind().prefix().to_string())),
+        Located::Clash(files) => {
+            let paths = files.iter().map(|f| f.display().to_string()).collect();
+            return Err(ResolveError::PageClash { slug: canon.as_str().to_string(), paths });
+        }
+    };
     let bytes = fs::read(&path).map_err(|e| {
         if e.kind() == ErrorKind::NotFound {
             ResolveError::PageMissing { slug: canon.as_str().to_string(), path: path.display().to_string() }

@@ -2,7 +2,7 @@
 //! ambiguous or unresolved. It only reports; it changes nothing. A caller (a trigger when a note, skill or entry is
 //! written, and the dashboard card) runs `wikilink validate` and reads one JSON line.
 
-use crate::resolver::{json_str, page_path, scan_pages, BareIndex, BareMatch, Roots};
+use crate::resolver::{clashes, clashes_json, json_str, locate, scan_pages, BareIndex, BareMatch, Located, Roots};
 use crate::{parse_links, Registry, Target};
 use std::fs;
 
@@ -26,7 +26,7 @@ pub struct Report {
     pub pages: usize,
     pub links: usize,
     pub resolved: usize,
-    /// A slug that names no registered page or alias, or whose page file is gone.
+    /// A slug that names no registered page or alias, or whose page file is gone or held by two folders.
     pub dangling: Vec<Finding>,
     /// A bare note-name that more than one registered page is named.
     pub ambiguous: Vec<Finding>,
@@ -34,6 +34,8 @@ pub struct Report {
     pub unresolved: Vec<Finding>,
     /// Folders and files that could not be read, so their links were not checked.
     pub unchecked: Vec<String>,
+    /// Page ids that two folders hold, each with its files.
+    pub clashes: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 fn line_of(text: &str, offset: usize) -> usize {
@@ -44,7 +46,13 @@ fn line_of(text: &str, offset: usize) -> usize {
 pub fn validate(reg: &Registry, roots: &Roots) -> Report {
     let (pages, mut unchecked) = scan_pages(roots);
     let index = BareIndex::build(reg, &pages);
-    let mut report = Report { pages: pages.len(), ..Report::default() };
+    let mut report = Report { pages: pages.len(), clashes: clashes(&pages), ..Report::default() };
+    // Why the file of a registered page cannot be used, if it cannot.
+    let broken = |slug: &crate::Slug| match reg.page_of(slug).map(|p| locate(roots, p)) {
+        Some(Located::Clash(_)) => Some("page-clash"),
+        Some(Located::One(path)) if fs::metadata(&path).is_err() => Some("page-missing"),
+        _ => None,
+    };
     for page in &pages {
         let bytes = match fs::read(&page.path) {
             Ok(b) => b,
@@ -69,21 +77,19 @@ pub fn validate(reg: &Registry, roots: &Roots) -> Report {
                         finding.reason = "unknown-slug".to_string();
                         report.dangling.push(finding);
                     }
-                    Some(canon) => {
-                        let gone = reg
-                            .page_of(&canon)
-                            .and_then(|p| page_path(roots, p))
-                            .map(|path| fs::metadata(path).is_err())
-                            .unwrap_or(false);
-                        if gone {
-                            finding.reason = "page-missing".to_string();
+                    Some(canon) => match broken(&canon) {
+                        Some(why) => {
+                            finding.reason = why.to_string();
                             report.dangling.push(finding);
-                        } else {
-                            report.resolved += 1;
                         }
-                    }
+                        None => report.resolved += 1,
+                    },
                 },
                 Target::Bare(name) => match index.lookup(name) {
+                    BareMatch::One(slug) if broken(&slug) == Some("page-clash") => {
+                        finding.reason = "page-clash".to_string();
+                        report.dangling.push(finding);
+                    }
                     BareMatch::One(_) => report.resolved += 1,
                     BareMatch::None => report.unresolved.push(finding),
                     BareMatch::Many(list) => {
@@ -127,7 +133,7 @@ impl Report {
     pub fn to_json(&self) -> String {
         let unchecked = self.unchecked.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(",");
         format!(
-            "{{\"ok\":true,\"pages\":{},\"links\":{},\"resolved\":{},\"counts\":{{\"dangling\":{},\"ambiguous\":{},\"unresolved\":{},\"unchecked\":{}}},\"dangling\":{},\"ambiguous\":{},\"unresolved\":{},\"unchecked\":[{}]}}",
+            "{{\"ok\":true,\"pages\":{},\"links\":{},\"resolved\":{},\"counts\":{{\"dangling\":{},\"ambiguous\":{},\"unresolved\":{},\"unchecked\":{}}},\"dangling\":{},\"ambiguous\":{},\"unresolved\":{},\"unchecked\":[{}],\"clashes\":{}}}",
             self.pages,
             self.links,
             self.resolved,
@@ -138,7 +144,8 @@ impl Report {
             list_json(&self.dangling),
             list_json(&self.ambiguous),
             list_json(&self.unresolved),
-            unchecked
+            unchecked,
+            clashes_json(&self.clashes)
         )
     }
 }

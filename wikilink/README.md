@@ -62,3 +62,17 @@ A page says how open it is in its front matter: `trust: open`, `trust: invite` o
 
 Anything that sends a page outside (to a chat, a profession, another person) asks for the reader it is sending to. This module only answers; the outgoing filter that calls it is a separate item. An unknown `--reader` value is refused (exit 2) and returns nothing.
 
+
+## Several folders of one kind
+
+`--root` can repeat for one kind, and every command scans all of those folders.
+
+- A page id is `<kind>/<path under its folder>`. A folder given as `--root <kind>/<name>=<folder>` has ids `<kind>/<name>/<path>`
+  (slugs made from them carry the name too). A folder name is lowercase letters, digits, `-`, `_` and `.`, not starting with a dot.
+- A page id held by two folders is a clash, and neither file is picked. `registry-build` and `validate` list it under `clashes`
+  with both paths, `registry-build` gives it no new slug, `resolve` answers `page-clash` (exit 2), `validate` counts a link to it
+  as dangling, `propose` proposes nothing for a link written in it, and `apply` and `restore` leave both files alone.
+  `backlinks` lists the links in both files under the shared id.
+- To tell same-named pages apart, give at least one of the folders a name. Do this before the first `registry-build`: a page id
+  that changes gets a new slug, and the old record is listed under `gone`.
+- A single folder given without a name has the same page ids and slugs as before.

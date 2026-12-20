@@ -342,7 +342,10 @@ pub fn restore(roots: &Roots, folder: &Path, ledger: &Path, copy_root: &Path, id
         let (Ok(before), Ok(after)) = (fs::read_to_string(root.join("before").join(rel_in_copy(page))), fs::read_to_string(root.join("after").join(rel_in_copy(page)))) else {
             continue; // this page had nothing applied (stale lines only)
         };
-        let Some(file) = page_path(roots, page) else { continue };
+        let Some(file) = page_path(roots, page) else {
+            out.changed_since.push(page.clone()); // no folder, or two folders, have this page: nothing is put back
+            continue;
+        };
         if fs::read_to_string(&file).ok().as_deref() == Some(after.as_str()) {
             fs::write(&file, before).map_err(|e| MigrateError::WriteFailed(format!("{}: {}", file.display(), e)))?;
             out.pages += 1;
