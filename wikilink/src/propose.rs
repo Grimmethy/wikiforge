@@ -2,6 +2,7 @@
 //! line before and after, and the other pages it could be. Deterministic, no model call. It only proposes: no page is changed (applying
 //! a reviewed batch is a later item, and the originals stay in the saved copy of the vault).
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use crate::resolver::{json_str, page_path, scan_pages, BareIndex, BareMatch, Roots};
 use crate::validate::{validate, Finding};
@@ -15,11 +16,11 @@ pub struct Proposal {
     pub line: usize,
     /// The link exactly as written.
     pub link: String,
-    /// `unknown-slug`, `page-missing`, `ambiguous` or `unresolved`.
+    /// `unknown-slug`, `page-missing`, `page-clash`, `ambiguous` or `unresolved`.
     pub reason: String,
     /// The slug to use instead; none when no single page can be chosen.
     pub proposed: Option<String>,
-    /// Why that page: `only-page-of-that-name`, `same-folder`, `same-kind`; `several-pages` when the choice is a person's; `no-page-of-that-name`.
+    /// Why that page: `only-page-of-that-name`, `same-folder`, `same-kind`; `page-clash` when the link is written in a page id two folders hold; `several-pages` when the choice is a person's; `no-page-of-that-name`.
     pub basis: String,
     /// Every page the name matches (slugs, sorted); the proposed one is among them.
     pub alternatives: Vec<String>,
@@ -35,8 +36,9 @@ pub struct Proposals {
     pub unchecked: Vec<String>,
 }
 
-fn dir_of(page: &str) -> &str {
-    page.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
+/// The folder on disk of a page id.
+fn dir_of(roots: &Roots, page: &str) -> Option<PathBuf> {
+    page_path(roots, page).and_then(|p| p.parent().map(Path::to_path_buf))
 }
 
 fn kind_of(page: &str) -> &str {
@@ -53,12 +55,13 @@ fn name_of(raw: &str) -> Option<(String, Option<String>, Option<String>)> {
     Some((name, link.heading, link.title))
 }
 
-fn choose(source: &str, found: &[(Slug, String)]) -> (Option<String>, &'static str) {
+fn choose(roots: &Roots, source: &str, found: &[(Slug, String)]) -> (Option<String>, &'static str) {
     match found {
         [] => (None, "no-page-of-that-name"),
         [(s, _)] => (Some(s.as_str().to_string()), "only-page-of-that-name"),
         many => {
-            let same_dir: Vec<&(Slug, String)> = many.iter().filter(|(_, p)| dir_of(p) == dir_of(source)).collect();
+            let here = dir_of(roots, source);
+            let same_dir: Vec<&(Slug, String)> = many.iter().filter(|(_, p)| here.is_some() && dir_of(roots, p) == here).collect();
             if same_dir.len() == 1 {
                 return (Some(same_dir[0].0.as_str().to_string()), "same-folder");
             }
@@ -117,7 +120,8 @@ pub fn propose(reg: &Registry, roots: &Roots) -> Proposals {
         for f in findings {
             let Some((name, heading, title)) = name_of(&f.link) else { continue };
             let found = found_for(&index, f, &name);
-            let (proposed, basis) = choose(&f.page, &found);
+            // A link written in a page id two folders hold cannot be rewritten: which file it is in is not known from the id.
+            let (proposed, basis) = if report.clashes.contains_key(&f.page) { (None, "page-clash") } else { choose(roots, &f.page, &found) };
             let line_text = page_path(roots, &f.page).and_then(|p| fs::read(p).ok()).and_then(|b| String::from_utf8_lossy(&b).lines().nth(f.line - 1).map(str::to_string));
             let after = match (&line_text, &proposed) {
                 (Some(l), Some(slug)) => Some(l.replace(&f.link, &replacement(slug, &heading, &title))),
@@ -166,12 +170,17 @@ impl Proposals {
         let proposed = self.proposals.iter().filter(|p| p.proposed.is_some()).count();
         let count = |r: &str| self.proposals.iter().filter(|p| p.reason == r).count();
         format!(
-            "{{\"ok\":true,\"counts\":{{\"links\":{},\"proposed\":{},\"needs_a_person\":{},\"unknown_slug\":{},\"page_missing\":{},\"ambiguous\":{},\"unresolved\":{}}},\"proposals\":[{}],\"unchecked\":[{}]}}",
+            "{{\"ok\":true,\"counts\":{{\"links\":{},\"proposed\":{},\"needs_a_person\":{},\"unknown_slug\":{},\"page_missing\":{},{}\"ambiguous\":{},\"unresolved\":{}}},\"proposals\":[{}],\"unchecked\":[{}]}}",
             self.proposals.len(),
             proposed,
             self.proposals.len() - proposed,
             count("unknown-slug"),
             count("page-missing"),
+            // Said only when there is one, so the counts of a run with no clash read as before.
+            match count("page-clash") {
+                0 => String::new(),
+                n => format!("\"page_clash\":{n},"),
+            },
             count("ambiguous"),
             count("unresolved"),
             self.proposals.iter().map(Proposal::to_json).collect::<Vec<_>>().join(","),

@@ -1,6 +1,8 @@
 //! The command line of the shared resolver. Callers (the checker, the map worker, the chat plugin, terminals)
 //! run it and read one JSON line.
 //!
+//! `--root` repeats, also for one kind; `--root <kind>/<name>=<folder>` puts `<name>` into that folder's page ids.
+//!
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] [--reader none|invited|owner] resolve <slug[#heading]>
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks <slug>
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks --page <kind>/<path>
@@ -11,7 +13,7 @@
 //! page file missing or unreadable, heading missing). Exit 2: the call is wrong or the setup is (usage, a kind
 //! with no folder, registry unreadable or invalid). Every failure prints `{"ok":false,"error":<code>,...}`.
 
-use crate::resolver::{backlinks, backlinks_all, json_str, resolve, ResolveError, Roots};
+use crate::resolver::{backlinks, backlinks_all, json_str, resolve, root_name_ok, ResolveError, Roots};
 use crate::validate::validate;
 use crate::{Kind, Registry, Slug};
 use crate::migrate;
@@ -62,8 +64,13 @@ fn parse(args: &[String]) -> Result<Options, (i32, String)> {
                 i += 1;
                 let v = args.get(i).ok_or_else(|| fail(2, "usage", "--root needs <kind>=<folder>"))?;
                 let (kind, dir) = v.split_once('=').ok_or_else(|| fail(2, "usage", &format!("--root {v}: expected <kind>=<folder>")))?;
+                let (kind, name) = match kind.split_once('/') {
+                    Some((k, n)) if root_name_ok(n) => (k, n),
+                    Some((_, n)) => return Err(fail(2, "usage", &format!("--root {v}: {n} is not a folder name (lowercase letters, digits, - _ .)"))),
+                    None => (kind, ""),
+                };
                 let kind = Kind::from_prefix(kind).ok_or_else(|| fail(2, "usage", &format!("--root {v}: {kind} is not a kind (skill, ff, mem, doc, vault)")))?;
-                o.roots.add(kind, PathBuf::from(dir));
+                o.roots.add_named(kind, name, PathBuf::from(dir));
             }
             "--no-text" => o.no_text = true,
             "--all" => o.all = true,

@@ -1,12 +1,13 @@
 //! Builds the slug registry: every page under the roots gets one unique slug, once, and a page that already has a slug keeps it.
 //! The slug comes from the page's path (`skill/feature-manager/SKILL.md` is `skill/feature-manager`; a `README.md` or `index.md` is named after its folder
 //! the same way). Two pages that want one slug: the one met first keeps it and the later gets `-2`, `-3` and so on. A page an earlier registry knows that is
-//! no longer on disk stays in the registry (nothing is dropped) and is listed under `gone`.
-use std::collections::BTreeSet;
+//! no longer on disk stays in the registry (nothing is dropped) and is listed under `gone`. A page id held by two folders gets no new slug and is
+//! listed under `clashes`; a slug it already has stays.
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use crate::resolver::{json_str, page_path, scan_pages, Roots};
+use crate::resolver::{candidate_paths, clashes, clashes_json, json_str, scan_pages, Roots};
 use crate::{Kind, RegisterError, Registry, Slug};
 
 /// What one build did. Every list is complete; nothing is cut off.
@@ -25,6 +26,8 @@ pub struct Built {
     pub skipped: Vec<String>,
     /// Folders that could not be read.
     pub unchecked: Vec<String>,
+    /// Page ids that two folders hold, each with its files.
+    pub clashes: BTreeMap<String, Vec<String>>,
 }
 
 /// The name a page's slug is made from: its id without the kind and the `.md`, and without a last part `SKILL`, `README` or `index` that has a folder.
@@ -71,9 +74,9 @@ fn records(reg: &Registry) -> Vec<(String, String)> {
 pub fn build(roots: &Roots, earlier: Option<&Registry>) -> Built {
     let mut reg = earlier.cloned().unwrap_or_default();
     let (pages, unchecked) = scan_pages(roots);
-    let mut out = Built { pages: pages.len(), unchecked: unchecked.clone(), ..Built::default() };
+    let mut out = Built { pages: pages.len(), unchecked: unchecked.clone(), clashes: clashes(&pages), ..Built::default() };
     for p in &pages {
-        if reg.slug_of(&p.id).is_some() {
+        if reg.slug_of(&p.id).is_some() || out.clashes.contains_key(&p.id) {
             continue;
         }
         match place(&mut reg, p.kind, &slug_name(&p.id), &p.id) {
@@ -93,8 +96,8 @@ pub fn build(roots: &Roots, earlier: Option<&Registry>) -> Built {
                 continue;
             }
             // A page under a folder that could not be read, or of a kind with no folder, is not known to be gone.
-            let Some(file) = page_path(roots, &page) else { continue };
-            if unchecked.iter().any(|d| file.starts_with(d)) {
+            let files = candidate_paths(roots, &page);
+            if files.is_empty() || files.iter().any(|f| unchecked.iter().any(|d| f.starts_with(d))) {
                 continue;
             }
             out.gone.push((slug, page));
@@ -126,7 +129,7 @@ impl Built {
     /// One JSON object on one line; `out` is the file the registry was saved to.
     pub fn to_json(&self, out: &str) -> String {
         format!(
-            "{{\"ok\":true,\"out\":{},\"pages\":{},\"slugs\":{},\"added\":{},\"numbered\":{},\"gone\":{},\"skipped\":{},\"unchecked\":{}}}",
+            "{{\"ok\":true,\"out\":{},\"pages\":{},\"slugs\":{},\"added\":{},\"numbered\":{},\"gone\":{},\"skipped\":{},\"unchecked\":{},\"clashes\":{}}}",
             json_str(out),
             self.pages,
             self.registry.len(),
@@ -134,7 +137,8 @@ impl Built {
             pairs_json(&self.numbered),
             pairs_json(&self.gone),
             list_json(&self.skipped),
-            list_json(&self.unchecked)
+            list_json(&self.unchecked),
+            clashes_json(&self.clashes)
         )
     }
 }
