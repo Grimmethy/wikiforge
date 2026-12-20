@@ -13,6 +13,10 @@
 //!   wikilink --registry <file> --packages <folder> --profession <id> [--by <who>] [--reason <why>] [--note <sentence>] package-remove <slug>
 //!   wikilink --registry <file> --packages <folder> --profession <id> --source <where> package-cite <slug>
 //!   wikilink --registry <file> --packages <folder> --profession <id> package-report
+//!   wikilink --records <folder> --root <kind>=<folder> [--root ...] card
+//!
+//! `validate`, `propose` and the batch commands also take `--records <folder> [--old-callers <name,name>]`: they then keep
+//! one check record per root up to date for `card` (see [`crate::card_run`]).
 //!
 //! Exit 0: answered, `"ok":true`. Exit 1: the link is well formed but there is nothing to read (unknown slug,
 //! page file missing or unreadable, heading missing). Exit 2: the call is wrong or the setup is (usage, a kind
@@ -25,13 +29,14 @@ use crate::migrate;
 use crate::package;
 use crate::history::{note_ok, BY, REASONS, SOURCES};
 use crate::propose::propose;
+use crate::card_run::{self, Keep};
 use crate::registry_build;
 use crate::trust::{resolve_for, Reader};
 use crate::vault;
 use std::fs;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] [--reader none|invited|owner] resolve <slug[#heading]> | backlinks <slug> | backlinks --page <kind>/<path> | backlinks --all | validate | propose [--batches <folder> --ledger <file>] | review|approve|change|apply|restore --batch <id> | auto-apply | status | registry-build --out <file> [--registry <earlier file>] | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder> | package-add <slug> --by <who> --reason <why> --note <sentence>|package-remove <slug>|package-load --source <where>|package-open <slug> --source <where>|package-cite <slug> --source <where>|package-report --packages <folder> --profession <id>";
+const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] [--reader none|invited|owner] resolve <slug[#heading]> | backlinks <slug> | backlinks --page <kind>/<path> | backlinks --all | validate | propose [--batches <folder> --ledger <file>] | review|approve|change|apply|restore --batch <id> | auto-apply | status | registry-build --out <file> [--registry <earlier file>] | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder> | card --records <folder> | package-add <slug> --by <who> --reason <why> --note <sentence>|package-remove <slug>|package-load --source <where>|package-open <slug> --source <where>|package-cite <slug> --source <where>|package-report --packages <folder> --profession <id>; validate, propose and the batch commands keep the card records with --records <folder> [--old-callers <name,name>]";
 
 fn fail(code: i32, error: &str, detail: &str) -> (i32, String) {
     (code, format!("{{\"ok\":false,\"error\":{},\"detail\":{}}}", json_str(error), json_str(detail)))
@@ -55,6 +60,8 @@ struct Options {
     git_email: Option<String>,
     page: Option<String>,
     all: bool,
+    records: Option<PathBuf>,
+    old_callers: Option<String>,
     packages: Option<PathBuf>,
     profession: Option<String>,
     by: Option<String>,
@@ -63,7 +70,7 @@ struct Options {
 }
 
 fn parse(args: &[String]) -> Result<Options, (i32, String)> {
-    let mut o = Options { registry: None, roots: Roots::new(), no_text: false, reader: None, words: Vec::new(), out: None, batches: None, ledger: None, batch: None, note: None, vault: None, copy_root: None, date: None, git_name: None, git_email: None, page: None, all: false, packages: None, profession: None, by: None, reason: None, source: None };
+    let mut o = Options { registry: None, roots: Roots::new(), no_text: false, reader: None, words: Vec::new(), out: None, batches: None, ledger: None, batch: None, note: None, vault: None, copy_root: None, date: None, git_name: None, git_email: None, page: None, all: false, packages: None, profession: None, by: None, reason: None, source: None, records: None, old_callers: None };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -86,7 +93,7 @@ fn parse(args: &[String]) -> Result<Options, (i32, String)> {
             }
             "--no-text" => o.no_text = true,
             "--all" => o.all = true,
-            flag @ ("--reader" | "--batches" | "--ledger" | "--batch" | "--note" | "--out" | "--vault" | "--copy-root" | "--date" | "--git-name" | "--git-email" | "--page" | "--packages" | "--profession" | "--by" | "--reason" | "--source") => {
+            flag @ ("--reader" | "--batches" | "--ledger" | "--batch" | "--note" | "--out" | "--vault" | "--copy-root" | "--date" | "--git-name" | "--git-email" | "--page" | "--packages" | "--profession" | "--by" | "--reason" | "--source" | "--records" | "--old-callers") => {
                 i += 1;
                 let v = args.get(i).ok_or_else(|| fail(2, "usage", &format!("{flag} needs a value")))?.clone();
                 match flag {
@@ -106,6 +113,8 @@ fn parse(args: &[String]) -> Result<Options, (i32, String)> {
                     "--by" => o.by = Some(v),
                     "--reason" => o.reason = Some(v),
                     "--source" => o.source = Some(v),
+                    "--records" => o.records = Some(PathBuf::from(v)),
+                    "--old-callers" => o.old_callers = Some(v),
                     _ => o.git_email = Some(v),
                 }
             }
@@ -135,7 +144,14 @@ fn run_checked(args: &[String]) -> Result<(i32, String), (i32, String)> {
         return run_vault(&o);
     }
     if matches!(o.words.as_slice(), [c] if matches!(c.as_str(), "review" | "approve" | "change" | "apply" | "restore" | "auto-apply" | "status")) {
-        return run_migrate(&o);
+        return run_migrate_and_keep(&o);
+    }
+    if matches!(o.words.as_slice(), [c] if c == "card") {
+        let records = o.records.as_ref().ok_or_else(|| fail(2, "usage", "--records <folder> is required"))?;
+        if o.roots.is_empty() {
+            return Err(fail(2, "usage", "at least one --root <kind>=<folder> is required"));
+        }
+        return Ok((0, card_run::card_json(records, &o.roots)));
     }
     if matches!(o.words.as_slice(), [c] if c == "registry-build") {
         return run_registry_build(&o);
@@ -150,9 +166,16 @@ fn run_checked(args: &[String]) -> Result<(i32, String), (i32, String)> {
         [c, a] if c != "validate" && c != "propose" => (c.as_str(), a.as_str()),
         _ => return Err(fail(2, "usage", USAGE)),
     };
-    let reg = load_registry(registry)?;
+    let reg = load_registry(registry).map_err(|(code, answer)| match keep(&o) {
+        Some(k) if matches!(command, "validate" | "propose") => (code, card_run::with_errors(answer, &card_run::not_checked(&k))),
+        _ => (code, answer),
+    })?;
     match command {
-        "validate" => Ok((0, validate(&reg, &o.roots).to_json())),
+        "validate" => {
+            let report = validate(&reg, &o.roots);
+            let errors = keep(&o).map(|k| card_run::after_validate(&k, &report, migrate::now_secs())).unwrap_or_default();
+            Ok((0, card_run::with_errors(report.to_json(), &errors)))
+        }
         "propose" => run_propose(&o, &reg),
         "resolve" => match &o.reader {
             None => match resolve(&reg, &o.roots, arg) {
@@ -293,11 +316,13 @@ fn migrate_err(e: migrate::MigrateError) -> (i32, String) {
 fn run_propose(o: &Options, reg: &Registry) -> Result<(i32, String), (i32, String)> {
     let proposals = propose(reg, &o.roots);
     let mut json = proposals.to_json();
+    let mut saved = Vec::new();
+    let at = migrate::now_secs();
     match (&o.batches, &o.ledger) {
         (Some(folder), Some(ledger)) => {
             let (events, _) = migrate::read_events(ledger);
             let (batches, rest) = migrate::make_batches(&proposals, &events);
-            let now = migrate::now_secs();
+            let now = at;
             for b in &batches {
                 migrate::save_batch(folder, b).map_err(migrate_err)?;
                 migrate::append_event(ledger, &migrate::Event { at: now, event: "proposed".into(), batch: b.id.clone(), basis: b.basis.clone(), detail: format!("{} links", b.proposals.len()) }).map_err(migrate_err)?;
@@ -305,11 +330,35 @@ fn run_propose(o: &Options, reg: &Registry) -> Result<(i32, String), (i32, Strin
             let ids: Vec<String> = batches.iter().map(|b| format!("{{\"id\":{},\"basis\":{},\"links\":{}}}", json_str(&b.id), json_str(&b.basis), b.proposals.len())).collect();
             json.pop();
             json.push_str(&format!(",\"batches\":[{}],\"needs_a_person\":{}}}", ids.join(","), rest.len()));
+            saved = batches;
         }
         (None, None) => {}
         _ => return Err(fail(2, "usage", "--batches and --ledger go together")),
     }
-    Ok((0, json))
+    let errors = keep(o).map(|k| card_run::after_propose(&k, &proposals, &saved, at)).unwrap_or_default();
+    Ok((0, card_run::with_errors(json, &errors)))
+}
+
+/// The records a run was asked to keep, when it was.
+fn keep(o: &Options) -> Option<Keep<'_>> {
+    let old_callers = o.old_callers.as_ref().map(|list| list.split(',').map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).collect());
+    Some(Keep { records: o.records.as_deref()?, roots: &o.roots, ledger: o.ledger.as_deref(), batches: o.batches.as_deref(), old_callers })
+}
+
+/// A batch command, then the records: a refused `approve` or `change` is written beside its batch.
+fn run_migrate_and_keep(o: &Options) -> Result<(i32, String), (i32, String)> {
+    let done = run_migrate(o);
+    let cmd = o.words[0].as_str();
+    let Some(k) = keep(o).filter(|_| !matches!(cmd, "review" | "status")) else { return done };
+    match done {
+        Ok((code, answer)) => Ok((code, card_run::with_errors(answer, &card_run::after_batch(&k, None)))),
+        Err((code, answer)) => {
+            let why = card_run::detail_of(&answer);
+            let refused = o.batch.as_deref().filter(|_| matches!(cmd, "approve" | "change")).map(|id| (id, why.as_str()));
+            let errors = refused.map(|r| card_run::after_batch(&k, Some(r))).unwrap_or_default();
+            Err((code, card_run::with_errors(answer, &errors)))
+        }
+    }
 }
 
 /// The commands that work on saved batches: they need `--batches` and `--ledger` and no registry.
