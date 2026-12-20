@@ -8,8 +8,11 @@
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks --page <kind>/<path>
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] backlinks --all
 //!   wikilink --registry <file> --root <kind>=<folder> [--root ...] validate
-//!   wikilink --registry <file> --root <kind>=<folder> [--root ...] --packages <folder> --profession <id> package-add <slug> | [--reader ...] package-load
-//!   wikilink --registry <file> --packages <folder> --profession <id> package-remove <slug>
+//!   wikilink --registry <file> --root <kind>=<folder> [--root ...] --packages <folder> --profession <id> --by <who> --reason <why> --note <sentence> package-add <slug>
+//!   wikilink --registry <file> --root <kind>=<folder> [--root ...] --packages <folder> --profession <id> --source <where> [--reader ...] package-load | package-open <slug>
+//!   wikilink --registry <file> --packages <folder> --profession <id> [--by <who>] [--reason <why>] [--note <sentence>] package-remove <slug>
+//!   wikilink --registry <file> --packages <folder> --profession <id> --source <where> package-cite <slug>
+//!   wikilink --registry <file> --packages <folder> --profession <id> package-report
 //!
 //! Exit 0: answered, `"ok":true`. Exit 1: the link is well formed but there is nothing to read (unknown slug,
 //! page file missing or unreadable, heading missing). Exit 2: the call is wrong or the setup is (usage, a kind
@@ -20,6 +23,7 @@ use crate::validate::validate;
 use crate::{Kind, Registry, Slug};
 use crate::migrate;
 use crate::package;
+use crate::history::{note_ok, BY, REASONS, SOURCES};
 use crate::propose::propose;
 use crate::registry_build;
 use crate::trust::{resolve_for, Reader};
@@ -27,7 +31,7 @@ use crate::vault;
 use std::fs;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] [--reader none|invited|owner] resolve <slug[#heading]> | backlinks <slug> | backlinks --page <kind>/<path> | backlinks --all | validate | propose [--batches <folder> --ledger <file>] | review|approve|change|apply|restore --batch <id> | auto-apply | status | registry-build --out <file> [--registry <earlier file>] | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder> | package-add <slug>|package-remove <slug>|package-load --packages <folder> --profession <id>";
+const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] [--reader none|invited|owner] resolve <slug[#heading]> | backlinks <slug> | backlinks --page <kind>/<path> | backlinks --all | validate | propose [--batches <folder> --ledger <file>] | review|approve|change|apply|restore --batch <id> | auto-apply | status | registry-build --out <file> [--registry <earlier file>] | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder> | package-add <slug> --by <who> --reason <why> --note <sentence>|package-remove <slug>|package-load --source <where>|package-open <slug> --source <where>|package-cite <slug> --source <where>|package-report --packages <folder> --profession <id>";
 
 fn fail(code: i32, error: &str, detail: &str) -> (i32, String) {
     (code, format!("{{\"ok\":false,\"error\":{},\"detail\":{}}}", json_str(error), json_str(detail)))
@@ -53,10 +57,13 @@ struct Options {
     all: bool,
     packages: Option<PathBuf>,
     profession: Option<String>,
+    by: Option<String>,
+    reason: Option<String>,
+    source: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<Options, (i32, String)> {
-    let mut o = Options { registry: None, roots: Roots::new(), no_text: false, reader: None, words: Vec::new(), out: None, batches: None, ledger: None, batch: None, note: None, vault: None, copy_root: None, date: None, git_name: None, git_email: None, page: None, all: false, packages: None, profession: None };
+    let mut o = Options { registry: None, roots: Roots::new(), no_text: false, reader: None, words: Vec::new(), out: None, batches: None, ledger: None, batch: None, note: None, vault: None, copy_root: None, date: None, git_name: None, git_email: None, page: None, all: false, packages: None, profession: None, by: None, reason: None, source: None };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -79,7 +86,7 @@ fn parse(args: &[String]) -> Result<Options, (i32, String)> {
             }
             "--no-text" => o.no_text = true,
             "--all" => o.all = true,
-            flag @ ("--reader" | "--batches" | "--ledger" | "--batch" | "--note" | "--out" | "--vault" | "--copy-root" | "--date" | "--git-name" | "--git-email" | "--page" | "--packages" | "--profession") => {
+            flag @ ("--reader" | "--batches" | "--ledger" | "--batch" | "--note" | "--out" | "--vault" | "--copy-root" | "--date" | "--git-name" | "--git-email" | "--page" | "--packages" | "--profession" | "--by" | "--reason" | "--source") => {
                 i += 1;
                 let v = args.get(i).ok_or_else(|| fail(2, "usage", &format!("{flag} needs a value")))?.clone();
                 match flag {
@@ -96,6 +103,9 @@ fn parse(args: &[String]) -> Result<Options, (i32, String)> {
                     "--page" => o.page = Some(v),
                     "--packages" => o.packages = Some(PathBuf::from(v)),
                     "--profession" => o.profession = Some(v),
+                    "--by" => o.by = Some(v),
+                    "--reason" => o.reason = Some(v),
+                    "--source" => o.source = Some(v),
                     _ => o.git_email = Some(v),
                 }
             }
@@ -216,16 +226,42 @@ fn run_package(o: &Options, reg: &Registry) -> Result<(i32, String), (i32, Strin
     let folder = o.packages.as_ref().ok_or_else(|| fail(2, "usage", "--packages <folder> is required"))?;
     let profession = o.profession.as_ref().ok_or_else(|| fail(2, "usage", "--profession <id> is required"))?;
     let slug = |text: &str| Slug::parse(text).map_err(|_| (2, ResolveError::BadLink(text.to_string()).to_json()));
-    let answer = match o.words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["package-add", link] => package::add(reg, &o.roots, folder, profession, &slug(link)?),
-        ["package-remove", link] => package::remove(reg, folder, profession, &slug(link)?),
-        ["package-load"] => {
-            let reader = match &o.reader {
-                None => Reader::Owner,
-                Some(name) => Reader::parse(name).ok_or_else(|| fail(2, "usage", &format!("--reader {name}: expected none, invited or owner")))?,
-            };
-            package::load(reg, &o.roots, folder, profession, reader)
+    // A value from a fixed list: absent is empty, anything else than a listed word is refused.
+    let listed = |flag: &str, value: &Option<String>, list: &[&str]| match value {
+        Some(v) if list.contains(&v.as_str()) => Ok(v.clone()),
+        Some(v) => Err(fail(2, "usage", &format!("{flag} {v}: expected one of {}", list.join(", ")))),
+        None => Ok(String::new()),
+    };
+    let needed = |flag: &str, value: &Option<String>, list: &[&str]| match listed(flag, value, list)? {
+        v if v.is_empty() => Err(fail(2, "usage", &format!("{flag} is required: one of {}", list.join(", ")))),
+        v => Ok(v),
+    };
+    let why = || -> Result<package::Why, (i32, String)> {
+        let note = o.note.clone().unwrap_or_default();
+        if o.note.is_some() && !note_ok(&note) {
+            return Err(fail(2, "usage", "--note needs one line of plain text"));
         }
+        Ok(package::Why { by: listed("--by", &o.by, &BY)?, reason: listed("--reason", &o.reason, &REASONS)?, note })
+    };
+    let source = || needed("--source", &o.source, &SOURCES);
+    let reader = || match &o.reader {
+        None => Ok(Reader::Owner),
+        Some(name) => Reader::parse(name).ok_or_else(|| fail(2, "usage", &format!("--reader {name}: expected none, invited or owner"))),
+    };
+    let answer = match o.words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["package-add", link] => {
+            needed("--by", &o.by, &BY)?;
+            needed("--reason", &o.reason, &REASONS)?;
+            if o.note.is_none() {
+                return Err(fail(2, "usage", "--note is required: one plain sentence saying why"));
+            }
+            package::add(reg, &o.roots, folder, profession, &slug(link)?, &why()?)
+        }
+        ["package-remove", link] => package::remove(reg, folder, profession, &slug(link)?, &why()?),
+        ["package-load"] => package::load(reg, &o.roots, folder, profession, reader()?, &source()?),
+        ["package-open", link] => package::open(reg, &o.roots, folder, profession, &slug(link)?, reader()?, &source()?),
+        ["package-cite", link] => package::cite(reg, folder, profession, &slug(link)?, &source()?),
+        ["package-report"] => package::report(reg, folder, profession),
         _ => return Err(fail(2, "usage", USAGE)),
     };
     match answer {
