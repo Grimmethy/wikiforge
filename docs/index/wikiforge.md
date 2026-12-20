@@ -1,6 +1,10 @@
 # wikiforge: repo map
 
 <!-- wiki-index:start -->
+## Written about this repo
+
+- [[doc/agents/codebase-map]]
+
 ## Areas
 
 - [[doc/index/wikiforge-root|./]] -- 8 files
@@ -8,6 +12,7 @@
 - [[doc/index/wikiforge-content-pipeline|content-pipeline/]] -- 8 files
 - [[doc/index/wikiforge-docs-2|docs/]] -- 2 files
 - [[doc/index/wikiforge-docs-adr|docs/adr/]] -- 1 file
+- [[doc/index/wikiforge-docs-agents|docs/agents/]] -- 1 file
 - [[doc/index/wikiforge-docs-investigation|docs/investigation/]] -- 1 file
 - [[doc/index/wikiforge-scripts|scripts/]] -- 1 file
 - [[doc/index/wikiforge-src|src/]] -- 9 files
