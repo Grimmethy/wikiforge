@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use crate::resolver::{candidate_paths, clashes, clashes_json, json_str, scan_pages, Roots};
+use crate::resolver::{candidate_paths, clashes, clashes_json, front_aliases, json_str, scan_pages, Roots};
 use crate::{Kind, RegisterError, Registry, Slug};
 
 /// What one build did. Every list is complete; nothing is cut off.
@@ -28,6 +28,45 @@ pub struct Built {
     pub unchecked: Vec<String>,
     /// Page ids that two folders hold, each with its files.
     pub clashes: BTreeMap<String, Vec<String>>,
+    /// Aliases taken from front matter in this build: (alias slug, page).
+    pub aliases: Vec<(String, String)>,
+    /// Aliases a page lists that were refused.
+    pub alias_clashes: Vec<AliasClash>,
+}
+
+/// An alias a page lists in its front matter that cannot be kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AliasClash {
+    /// The name as the page wrote it.
+    pub alias: String,
+    pub page: String,
+    /// `taken` (another page's alias), `equals-slug` (a real slug), `bad-alias` (no slug can be made from it) or, from the validator only, `not-registered`.
+    pub reason: &'static str,
+    /// The page that holds the alias or slug; empty for `bad-alias` and `not-registered`.
+    pub held_by: String,
+}
+
+/// What one alias a page lists comes to against a registry.
+pub enum AliasJudged {
+    /// The registry already keeps it for this page.
+    Kept,
+    /// It is free: the slug it would be kept as.
+    Free(Slug),
+    Clash(AliasClash),
+}
+
+/// Judges the alias `written` that page `page` (of `kind`) lists. The alias becomes a slug of the page's kind.
+pub fn judge_alias(reg: &Registry, kind: Kind, page: &str, written: &str) -> AliasJudged {
+    let clash = |reason: &'static str, held_by: String| AliasJudged::Clash(AliasClash { alias: written.to_string(), page: page.to_string(), reason, held_by });
+    let slug = match Slug::generate(kind, written) {
+        Ok(s) => s,
+        Err(_) => return clash("bad-alias", String::new()),
+    };
+    match reg.page_of(&slug) {
+        Some(p) if p == page => AliasJudged::Kept,
+        Some(p) => clash(if reg.canonical(&slug).as_ref() == Some(&slug) { "equals-slug" } else { "taken" }, p.to_string()),
+        None => AliasJudged::Free(slug),
+    }
 }
 
 /// The name a page's slug is made from: its id without the kind and the `.md`, and without a last part `SKILL`, `README` or `index` that has a folder.
@@ -103,6 +142,28 @@ pub fn build(roots: &Roots, earlier: Option<&Registry>) -> Built {
             out.gone.push((slug, page));
         }
     }
+    // Aliases come after every page has its slug, so an alias can never take a slug a page needs. The page met first keeps a contested alias.
+    // A page with no slug (its name made none) cannot take an alias: `add_alias` refuses an unknown page.
+    for p in &pages {
+        if out.clashes.contains_key(&p.id) {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&p.path) else {
+            out.unchecked.push(p.path.display().to_string());
+            continue;
+        };
+        for written in front_aliases(&String::from_utf8_lossy(&bytes)) {
+            match judge_alias(&reg, p.kind, &p.id, &written) {
+                AliasJudged::Kept => {}
+                AliasJudged::Free(slug) => {
+                    if reg.add_alias(slug.clone(), &p.id).is_ok() {
+                        out.aliases.push((slug.to_string(), p.id.clone()));
+                    }
+                }
+                AliasJudged::Clash(c) => out.alias_clashes.push(c),
+            }
+        }
+    }
     out.registry = reg;
     out
 }
@@ -125,11 +186,20 @@ fn list_json(items: &[String]) -> String {
     format!("[{}]", items.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(","))
 }
 
+/// The alias clashes as a JSON list.
+pub fn alias_clashes_json(list: &[AliasClash]) -> String {
+    let each: Vec<String> = list
+        .iter()
+        .map(|c| format!("{{\"alias\":{},\"page\":{},\"reason\":{},\"held_by\":{}}}", json_str(&c.alias), json_str(&c.page), json_str(c.reason), json_str(&c.held_by)))
+        .collect();
+    format!("[{}]", each.join(","))
+}
+
 impl Built {
     /// One JSON object on one line; `out` is the file the registry was saved to.
     pub fn to_json(&self, out: &str) -> String {
         format!(
-            "{{\"ok\":true,\"out\":{},\"pages\":{},\"slugs\":{},\"added\":{},\"numbered\":{},\"gone\":{},\"skipped\":{},\"unchecked\":{},\"clashes\":{}}}",
+            "{{\"ok\":true,\"out\":{},\"pages\":{},\"slugs\":{},\"added\":{},\"numbered\":{},\"gone\":{},\"skipped\":{},\"unchecked\":{},\"clashes\":{},\"aliases\":{},\"alias_clashes\":{}}}",
             json_str(out),
             self.pages,
             self.registry.len(),
@@ -138,7 +208,9 @@ impl Built {
             pairs_json(&self.gone),
             list_json(&self.skipped),
             list_json(&self.unchecked),
-            clashes_json(&self.clashes)
+            clashes_json(&self.clashes),
+            pairs_json(&self.aliases),
+            alias_clashes_json(&self.alias_clashes)
         )
     }
 }

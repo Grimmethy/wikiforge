@@ -168,6 +168,48 @@ pub fn title_of(text: &str, file_stem: &str) -> String {
     file_stem.to_string()
 }
 
+/// The other names a page lists in its front matter: an `aliases:` line (`aliases: [a, b]` or `aliases: a, b`) or
+/// an `aliases:` line followed by `- name` lines. Only a leading `---` block is read; empty names are left out.
+pub fn front_aliases(text: &str) -> Vec<String> {
+    let mut lines = text.lines();
+    if lines.next().map(|l| l.trim_end()) != Some("---") {
+        return Vec::new();
+    }
+    let mut block: Vec<&str> = Vec::new();
+    let mut closed = false;
+    for line in lines {
+        if line.trim_end() == "---" {
+            closed = true;
+            break;
+        }
+        block.push(line);
+    }
+    if !closed {
+        return Vec::new();
+    }
+    let clean = |t: &str| t.trim().trim_matches('"').trim_matches('\'').trim().to_string();
+    let mut out = Vec::new();
+    for (i, line) in block.iter().enumerate() {
+        if let Some(rest) = line.strip_prefix("aliases:") {
+            let rest = rest.trim();
+            if rest.is_empty() {
+                for l in &block[i + 1..] {
+                    match l.trim_start().strip_prefix("- ") {
+                        Some(item) => out.push(clean(item)),
+                        None => break,
+                    }
+                }
+            } else {
+                let inner = rest.strip_prefix('[').map(|r| r.strip_suffix(']').unwrap_or(r)).unwrap_or(rest);
+                out.extend(inner.split(',').map(clean));
+            }
+            break;
+        }
+    }
+    out.retain(|a| !a.is_empty());
+    out
+}
+
 fn heading_level(line: &str) -> Option<(usize, &str)> {
     let hashes = line.chars().take_while(|c| *c == '#').count();
     if hashes == 0 || hashes > 6 {
@@ -279,6 +321,8 @@ fn dated_suffix(rest: &str) -> bool {
 /// a candidate (a sweep reports it as unresolved).
 pub struct BareIndex {
     entries: Vec<(String, Kind, Slug, String)>,
+    /// Every alias of a registered page (a rename or an `aliases:` name) by the name part of the alias slug.
+    aliases: Vec<(String, Kind, Slug, String)>,
 }
 
 impl BareIndex {
@@ -293,7 +337,14 @@ impl BareIndex {
                 }
             }
         }
-        BareIndex { entries }
+        let mut aliases = Vec::new();
+        for (alias, canon) in reg.aliases() {
+            if let Some(page) = reg.page_of(&canon) {
+                let name = alias.as_str().split_once('/').map(|(_, r)| r).unwrap_or(alias.as_str());
+                aliases.push((name.to_string(), alias.kind(), canon.clone(), page.to_string()));
+            }
+        }
+        BareIndex { entries, aliases }
     }
 
     /// The pages named `name`. The memory kind is searched first: when it has any page of that name the other kinds
@@ -302,7 +353,10 @@ impl BareIndex {
     /// of them are `Many`, never a guess.
     pub fn lookup(&self, name: &str) -> BareMatch {
         let key = bare_key(name);
-        let named: Vec<&(String, Kind, Slug, String)> = self.entries.iter().filter(|e| e.0 == key).collect();
+        // An alias is kept as a slug, so it is matched by the slug form of what was asked ("Short Name!" finds `short-name`).
+        let slugged = Slug::generate(Kind::Doc, name).ok().map(|s| s.as_str().trim_start_matches("doc/").to_string());
+        let mut named: Vec<&(String, Kind, Slug, String)> = self.entries.iter().filter(|e| e.0 == key).collect();
+        named.extend(self.aliases.iter().filter(|e| slugged.as_deref() == Some(e.0.as_str())));
         let memory: Vec<&(String, Kind, Slug, String)> = named.iter().copied().filter(|e| e.1 == Kind::Mem).collect();
         let pool = if memory.is_empty() { named } else { memory };
         // No page has this exact name: a memory note named this plus a trailing `-YYYY-MM-DD` counts as that name.

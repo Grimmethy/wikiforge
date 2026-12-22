@@ -2,7 +2,8 @@
 //! ambiguous or unresolved. It only reports; it changes nothing. A caller (a trigger when a note, skill or entry is
 //! written, and the dashboard card) runs `wikilink validate` and reads one JSON line.
 
-use crate::resolver::{clashes, clashes_json, json_str, locate, scan_pages, BareIndex, BareMatch, Located, Roots};
+use crate::registry_build::{alias_clashes_json, judge_alias, AliasClash, AliasJudged};
+use crate::resolver::{clashes, clashes_json, front_aliases, json_str, locate, scan_pages, BareIndex, BareMatch, Located, Roots};
 use crate::{parse_links, Registry, Target};
 use std::fs;
 
@@ -36,6 +37,8 @@ pub struct Report {
     pub unchecked: Vec<String>,
     /// Page ids that two folders hold, each with its files.
     pub clashes: std::collections::BTreeMap<String, Vec<String>>,
+    /// Aliases a page lists in its front matter that the registry does not keep for it (taken, equal to a slug, no slug can be made, or not registered yet).
+    pub alias_clashes: Vec<AliasClash>,
 }
 
 fn line_of(text: &str, offset: usize) -> usize {
@@ -62,6 +65,17 @@ pub fn validate(reg: &Registry, roots: &Roots) -> Report {
             }
         };
         let text = String::from_utf8_lossy(&bytes);
+        if reg.slug_of(&page.id).is_some() && !report.clashes.contains_key(&page.id) {
+            for written in front_aliases(&text) {
+                match judge_alias(reg, page.kind, &page.id, &written) {
+                    AliasJudged::Kept => {}
+                    AliasJudged::Free(_) => {
+                        report.alias_clashes.push(AliasClash { alias: written, page: page.id.clone(), reason: "not-registered", held_by: String::new() })
+                    }
+                    AliasJudged::Clash(c) => report.alias_clashes.push(c),
+                }
+            }
+        }
         for link in parse_links(&text) {
             report.links += 1;
             let mut finding = Finding {
@@ -133,7 +147,7 @@ impl Report {
     pub fn to_json(&self) -> String {
         let unchecked = self.unchecked.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(",");
         format!(
-            "{{\"ok\":true,\"pages\":{},\"links\":{},\"resolved\":{},\"counts\":{{\"dangling\":{},\"ambiguous\":{},\"unresolved\":{},\"unchecked\":{}}},\"dangling\":{},\"ambiguous\":{},\"unresolved\":{},\"unchecked\":[{}],\"clashes\":{}}}",
+            "{{\"ok\":true,\"pages\":{},\"links\":{},\"resolved\":{},\"counts\":{{\"dangling\":{},\"ambiguous\":{},\"unresolved\":{},\"unchecked\":{},\"alias_clashes\":{}}},\"dangling\":{},\"ambiguous\":{},\"unresolved\":{},\"unchecked\":[{}],\"clashes\":{},\"alias_clashes\":{}}}",
             self.pages,
             self.links,
             self.resolved,
@@ -141,11 +155,13 @@ impl Report {
             self.ambiguous.len(),
             self.unresolved.len(),
             self.unchecked.len(),
+            self.alias_clashes.len(),
             list_json(&self.dangling),
             list_json(&self.ambiguous),
             list_json(&self.unresolved),
             unchecked,
-            clashes_json(&self.clashes)
+            clashes_json(&self.clashes),
+            alias_clashes_json(&self.alias_clashes)
         )
     }
 }
