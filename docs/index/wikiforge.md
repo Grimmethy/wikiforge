@@ -23,6 +23,6 @@
 - [[doc/index/wikiforge-ui|ui/]] -- 4 files
 - [[doc/index/wikiforge-wikilink|wikilink/]] -- 3 files
 - [[doc/index/wikiforge-wikilink-src|wikilink/src/]] -- 18 files
-- [[doc/index/wikiforge-wikilink-tests|wikilink/tests/]] -- 20 files
+- [[doc/index/wikiforge-wikilink-tests|wikilink/tests/]] -- 21 files
 - [[doc/index/wikiforge-wikilink-tests-common|wikilink/tests/common/]] -- 1 file
 <!-- wiki-index:end -->

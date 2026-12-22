@@ -10,5 +10,5 @@ Back to the [[doc/index/wikiforge|repo map]].
 
 ## other
 
-- `wikilink/README.md` -- A CLI tool with commands to resolve wiki links, validate them, build registries, and manage vault backups.
+- `wikilink/README.md` -- A CLI tool providing wiki link resolution, backlinks, validation, vault safety, and registry building.
 <!-- wiki-index:end -->
