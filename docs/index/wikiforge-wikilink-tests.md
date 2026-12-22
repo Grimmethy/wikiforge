@@ -20,6 +20,7 @@ Back to the [[doc/index/wikiforge|repo map]].
 
 ## other
 
+- `wikilink/tests/aliases.rs` -- It contains Rust tests for parsing front matter aliases, building a registry with aliases, and resolving links by alias.
 - `wikilink/tests/batch_actions.rs` -- Tests for the Approve and Change actions in the wikilink batch actions module.
 - `wikilink/tests/check_record.rs` -- It contains Rust tests for parsing and reading check records, covering valid, malformed, and missing-field cases.
 - `wikilink/tests/cli.rs` -- It contains Rust test functions for the wikilink CLI covering resolve, backlinks, error codes, and binary execution.
@@ -32,6 +33,6 @@ Back to the [[doc/index/wikiforge|repo map]].
 - `wikilink/tests/registry_build.rs` -- It contains Rust tests for wikilink registry build functions including slug naming, page handling, and conflict resolution.
 - `wikilink/tests/resolver.rs` -- A Rust test file defining fixtures and assertions for wikilink resolver functions.
 - `wikilink/tests/trust.rs` -- The file contains Rust tests for trust resolution, reader access control, and CLI gating in the wikilink project.
-- `wikilink/tests/validate.rs` -- A Rust test file defining fixtures and assertions for a wikilink validator covering resolved, dangling, ambiguous, and unresolved links.
+- `wikilink/tests/validate.rs` -- The file contains Rust tests for a wikilink validator covering link resolution, JSON output, and CLI behavior.
 - `wikilink/tests/vault.rs` -- It contains Rust tests for a vault backup function including date validation, copy creation, and error handling.
 <!-- wiki-index:end -->

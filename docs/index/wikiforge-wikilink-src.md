@@ -21,9 +21,9 @@ Back to the [[doc/index/wikiforge|repo map]].
 - `wikilink/src/package.rs` -- It defines Rust structs and functions for parsing, reading, writing, and locking profession package files.
 - `wikilink/src/propose.rs` -- It defines a Proposal struct and propose function for generating link migration suggestions.
 - `wikilink/src/record_writer.rs` -- It defines a Rust module with a Findings struct and a write_check_record function that writes folder check records to disk.
-- `wikilink/src/registry_build.rs` -- The file defines a Rust module that builds a slug registry from pages under roots and saves it.
-- `wikilink/src/resolver.rs` -- It defines a Rust module with structs and functions for resolving wiki links to files and detecting page ID clashes.
+- `wikilink/src/registry_build.rs` -- It defines structs and functions for building a slug registry from pages under roots.
+- `wikilink/src/resolver.rs` -- It defines a shared resolver that turns links into page titles and text, plus Roots, Located, and utility functions.
 - `wikilink/src/trust.rs` -- Defines trust enums, a parser, a gated resolver, and a JSON serializer for access-controlled pages.
-- `wikilink/src/validate.rs` -- The file defines a Rust link validator that classifies links into resolved, dangling, ambiguous, or unresolved groups and outputs a JSON report.
+- `wikilink/src/validate.rs` -- The file defines a Rust link validator that classifies links as resolved, dangling, ambiguous, or unresolved and outputs a JSON report.
 - `wikilink/src/vault.rs` -- It defines date helpers, a VaultError enum, a Tree struct, and functions to measure and copy a directory tree.
 <!-- wiki-index:end -->
