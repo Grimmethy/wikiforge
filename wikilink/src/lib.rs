@@ -458,6 +458,11 @@ impl Registry {
         }
     }
 
+    /// Every alias with the real slug it leads to, sorted by alias.
+    pub fn aliases(&self) -> Vec<(Slug, Slug)> {
+        self.aliases.iter().map(|(a, s)| (a.clone(), s.clone())).collect()
+    }
+
     /// The page a slug or alias names.
     pub fn page_of(&self, slug: &Slug) -> Option<&str> {
         self.canonical(slug).and_then(|c| self.pages.get(&c)).map(|s| s.as_str())

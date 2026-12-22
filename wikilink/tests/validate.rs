@@ -115,14 +115,14 @@ fn json_has_counts_lists_and_escapes_the_link_text() {
     let mut roots = Roots::new();
     roots.add(Kind::Vault, t.0.join("vault"));
     let j = validate(&Registry::new(), &roots).to_json();
-    assert!(j.starts_with("{\"ok\":true,\"pages\":1,\"links\":1,\"resolved\":0,\"counts\":{\"dangling\":0,\"ambiguous\":0,\"unresolved\":1,\"unchecked\":0}"), "{j}");
+    assert!(j.starts_with("{\"ok\":true,\"pages\":1,\"links\":1,\"resolved\":0,\"counts\":{\"dangling\":0,\"ambiguous\":0,\"unresolved\":1,\"unchecked\":0,\"alias_clashes\":0}"), "{j}");
     assert!(j.contains("\"unresolved\":[{\"page\":\"vault/a.md\",\"line\":1,\"link\":\"[[we\\\"ird]]\"}]"), "{j}");
     assert!(!j.contains('\n'));
     let (_t2, roots2, reg2) = fixture();
     let j2 = validate(&reg2, &roots2).to_json();
     assert!(j2.contains("\"reason\":\"unknown-slug\""));
     assert!(j2.contains("\"candidates\":[{\"slug\":\"vault/dup-one\",\"page\":\"vault/twin/dup.md\"}"));
-    assert!(j2.contains("\"counts\":{\"dangling\":2,\"ambiguous\":1,\"unresolved\":1,\"unchecked\":0}"));
+    assert!(j2.contains("\"counts\":{\"dangling\":2,\"ambiguous\":1,\"unresolved\":1,\"unchecked\":0,\"alias_clashes\":0}"));
 }
 
 #[test]
