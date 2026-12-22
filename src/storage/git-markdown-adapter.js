@@ -8,7 +8,7 @@ const { StorageAdapter } = require('./storage-adapter');
 const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
 
 // Minimal `key: value` frontmatter parser -- deliberately not a full YAML parser.
-// Real vault content (checked against /media/model-cache/github/SecondBrain) has no
+// Real vault content (checked against a real vault) has no
 // frontmatter at all today, so this only needs to (a) not choke on that, returning
 // {} fields and the whole file as body, and (b) round-trip whatever WikiForge itself
 // writes later. Nested structures are out of scope for v1.

@@ -109,14 +109,14 @@ scripts/start.sh                 # starts against the real SecondBrain vault, ba
 `scripts/start.sh` registers three real spaces by default:
 
 - `secondbrain`, from `WIKIFORGE_SECOND_BRAIN_ROOT` (default
-  `/media/wok/model-cache/SecondBrain`, matching agent-manager.env's own
+  `../SecondBrain`, matching agent-manager.env's own
   `SECOND_BRAIN_DIR`) -- the operator's personal notes vault.
 - `agent-manager`, from `WIKIFORGE_AM_WIKI_ROOT` (default
-  `/media/wok/model-cache/wikiforge-agent-manager`, a clone of the separate
+  `../wikiforge-agent-manager`, a clone of the separate
   [wikiforge-agent-manager](https://github.com/Grimmethy/wikiforge-agent-manager) repo)
   -- real knowledge about Agent Manager's own functioning.
 - `wikiforge`, from `WIKIFORGE_WIKIFORGE_ROOT` (default
-  `/media/model-cache/github/wikiforge-wiki`, a clone of the separate
+  `../wikiforge-wiki`, a clone of the separate
   [wikiforge-wiki](https://github.com/Grimmethy/wikiforge-wiki) repo) -- real knowledge
   about WikiForge's own design/API/dashboard integration, self-hosting its own docs.
 

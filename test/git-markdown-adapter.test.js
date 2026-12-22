@@ -17,7 +17,7 @@ const { GitMarkdownAdapter } = require('../src/storage/git-markdown-adapter');
 function makeTempGitRepo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wikiforge-adapter-test-'));
   execFileSync('git', ['init', '-q'], { cwd: dir });
-  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
+  execFileSync('git', ['config', 'user.email', 'test'], { cwd: dir });
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: dir });
   fs.writeFileSync(path.join(dir, 'first-page.md'), '# First Page\n\nSome body text with [[Second Page]].\n');
   execFileSync('git', ['add', '-A'], { cwd: dir });

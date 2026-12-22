@@ -17,7 +17,16 @@
 
 const { taskIdExistsInQueue } = require('agent-manager/src/task-sources.js');
 const { setWikiContentApply } = require('agent-manager/src/wiki-content-apply-route.js');
-const spaces = require('./spaces.json');
+const path = require('path');
+// spaces.json names folders relative to the folder that holds this repo, so no machine path is kept in it.
+const REPOS_DIR = path.resolve(__dirname, '..', '..');
+const spaces = Object.fromEntries(Object.entries(require('./spaces.json')).map(([id, space]) => {
+  const out = { ...space };
+  for (const key of ['homePipelineDir', 'contentRepoRoot', 'sourcePool']) {
+    if (out[key]) out[key] = path.resolve(REPOS_DIR, out[key]);
+  }
+  return [id, out];
+}));
 const { register: registerExtract, applyWikiTranscriptExtract } = require('./wiki-transcript-extract.js');
 const { register: registerPromote, applyWikiPagePromote } = require('./wiki-page-promote.js');
 

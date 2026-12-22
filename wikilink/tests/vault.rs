@@ -42,7 +42,7 @@ fn the_copy_is_dated_complete_and_made_before_git() {
     let t = Tmp::new();
     let vault = make_vault(&t);
     let roots = t.0.join("copies");
-    let out = secure(&vault, &roots, "2026-12-17", "tester", "tester@example.invalid").unwrap();
+    let out = secure(&vault, &roots, "2026-12-17", "tester", "tester").unwrap();
     let copy = roots.canonicalize().unwrap().join("Vault-2026-12-17");
     assert_eq!(out.copy, copy.display().to_string());
     assert_eq!((out.files, out.bytes), (3, 10 + 4 + 2));
@@ -59,7 +59,7 @@ fn the_copy_is_dated_complete_and_made_before_git() {
 fn the_vaults_own_files_are_not_changed() {
     let t = Tmp::new();
     let vault = make_vault(&t);
-    secure(&vault, &t.0.join("copies"), "2026-12-17", "tester", "tester@example.invalid").unwrap();
+    secure(&vault, &t.0.join("copies"), "2026-12-17", "tester", "tester").unwrap();
     assert_eq!(std::fs::read_to_string(vault.join("a.md")).unwrap(), "# A\nhello\n");
     assert_eq!(std::fs::read_to_string(vault.join("sub/b.md")).unwrap(), "# B\n");
     assert_eq!(std::fs::read_to_string(vault.join(".obsidian/app.json")).unwrap(), "{}");
@@ -73,14 +73,14 @@ fn a_second_run_never_touches_the_first_copy_and_does_not_redo_git() {
     let t = Tmp::new();
     let vault = make_vault(&t);
     let roots = t.0.join("copies");
-    let first = secure(&vault, &roots, "2026-12-17", "tester", "tester@example.invalid").unwrap();
+    let first = secure(&vault, &roots, "2026-12-17", "tester", "tester").unwrap();
     std::fs::write(Path::new(&first.copy).join("marker.txt"), "keep me").unwrap();
-    let second = secure(&vault, &roots, "2026-12-17", "tester", "tester@example.invalid").unwrap();
+    let second = secure(&vault, &roots, "2026-12-17", "tester", "tester").unwrap();
     assert!(second.copy.ends_with("Vault-2026-12-17-2"), "{}", second.copy);
     assert_eq!(std::fs::read_to_string(Path::new(&first.copy).join("marker.txt")).unwrap(), "keep me");
     assert_eq!(second.git, "already");
     assert_eq!(git_log_count(&vault), 1);
-    let third = secure(&vault, &roots, "2026-12-17", "tester", "tester@example.invalid").unwrap();
+    let third = secure(&vault, &roots, "2026-12-17", "tester", "tester").unwrap();
     assert!(third.copy.ends_with("Vault-2026-12-17-3"));
 }
 
@@ -90,7 +90,7 @@ fn a_copy_folder_that_already_exists_is_not_overwritten() {
     let vault = make_vault(&t);
     let roots = t.0.join("copies");
     t.write("copies/Vault-2026-12-17/old.txt", "old copy");
-    let out = secure(&vault, &roots, "2026-12-17", "tester", "tester@example.invalid").unwrap();
+    let out = secure(&vault, &roots, "2026-12-17", "tester", "tester").unwrap();
     assert!(out.copy.ends_with("Vault-2026-12-17-2"));
     assert_eq!(std::fs::read_to_string(roots.join("Vault-2026-12-17/old.txt")).unwrap(), "old copy");
     assert_eq!(free_destination(&roots, "Vault", "2026-12-17"), roots.join("Vault-2026-12-17-3"));
@@ -103,7 +103,7 @@ fn symbolic_links_are_listed_as_skipped_not_followed() {
         let t = Tmp::new();
         let vault = make_vault(&t);
         std::os::unix::fs::symlink("/etc", vault.join("link-out")).unwrap();
-        let out = secure(&vault, &t.0.join("copies"), "2026-12-17", "tester", "tester@example.invalid").unwrap();
+        let out = secure(&vault, &t.0.join("copies"), "2026-12-17", "tester", "tester").unwrap();
         assert_eq!(out.skipped, vec!["link-out".to_string()]);
         assert_eq!(out.files, 3);
         assert!(!Path::new(&out.copy).join("link-out").exists());
@@ -115,9 +115,9 @@ fn bad_input_stops_before_anything_is_made() {
     let t = Tmp::new();
     let vault = make_vault(&t);
     let roots = t.0.join("copies");
-    let e = secure(&vault, &roots, "17/12/2026", "tester", "tester@example.invalid").unwrap_err();
+    let e = secure(&vault, &roots, "17/12/2026", "tester", "tester").unwrap_err();
     assert_eq!((e.code(), e.exit_code()), ("bad-date", 2));
-    let e = secure(&t.0.join("no-vault"), &roots, "2026-12-17", "tester", "tester@example.invalid").unwrap_err();
+    let e = secure(&t.0.join("no-vault"), &roots, "2026-12-17", "tester", "tester").unwrap_err();
     assert_eq!((e.code(), e.exit_code()), ("vault-missing", 2));
     assert!(!roots.exists(), "no copy folder is made for bad input");
     assert!(!vault.join(".git").exists());
@@ -127,10 +127,10 @@ fn bad_input_stops_before_anything_is_made() {
 fn a_copy_folder_inside_the_vault_is_refused() {
     let t = Tmp::new();
     let vault = make_vault(&t);
-    let e = secure(&vault, &vault.join("backups"), "2026-12-17", "tester", "tester@example.invalid").unwrap_err();
+    let e = secure(&vault, &vault.join("backups"), "2026-12-17", "tester", "tester").unwrap_err();
     assert_eq!((e.code(), e.exit_code()), ("copy-inside-vault", 2));
     assert!(!vault.join(".git").exists());
-    let e = secure(&vault, &vault, "2026-12-17", "tester", "tester@example.invalid").unwrap_err();
+    let e = secure(&vault, &vault, "2026-12-17", "tester", "tester").unwrap_err();
     assert_eq!(e.code(), "copy-inside-vault");
 }
 
@@ -146,7 +146,7 @@ fn a_copy_that_cannot_be_completed_leaves_git_alone() {
     if std::fs::read(&locked).is_ok() {
         return; // a process that can read anything cannot make this case
     }
-    let e = secure(&vault, &t.0.join("copies"), "2026-12-17", "tester", "tester@example.invalid").unwrap_err();
+    let e = secure(&vault, &t.0.join("copies"), "2026-12-17", "tester", "tester").unwrap_err();
     assert_eq!((e.code(), e.exit_code()), ("copy-failed", 1));
     assert!(!vault.join(".git").exists(), "no git step runs when the copy failed");
 }
@@ -195,7 +195,7 @@ fn status_lists_the_copies_oldest_first_and_the_git_state() {
     assert!(!s.git);
     let j = s.to_json();
     assert!(j.contains("\"last_copy\":\"2026-12-18\""), "{j}");
-    secure(&vault, &roots, "2026-12-19", "tester", "tester@example.invalid").unwrap();
+    secure(&vault, &roots, "2026-12-19", "tester", "tester").unwrap();
     assert!(status(&vault, &roots).git);
 }
 
@@ -209,7 +209,7 @@ fn args(t: &Tmp, words: &[&str]) -> Vec<String> {
 fn the_commands_work_through_the_command_line_without_a_registry() {
     let t = Tmp::new();
     make_vault(&t);
-    let (code, out) = run(&args(&t, &["--date", "2026-12-17", "--git-name", "tester", "--git-email", "tester@example.invalid", "vault-safety"]));
+    let (code, out) = run(&args(&t, &["--date", "2026-12-17", "--git-name", "tester", "--git-email", "tester", "vault-safety"]));
     assert_eq!(code, 0, "{out}");
     assert!(out.starts_with("{\"ok\":true,\"copy\":"), "{out}");
     assert!(out.contains("\"files\":3") && out.contains("\"git\":\"initialized\""), "{out}");
@@ -241,7 +241,7 @@ fn the_real_binary_exits_with_the_code() {
     let t = Tmp::new();
     make_vault(&t);
     let exe = env!("CARGO_BIN_EXE_wikilink");
-    let ok = Command::new(exe).args(args(&t, &["--date", "2026-12-17", "--git-name", "tester", "--git-email", "tester@example.invalid", "vault-safety"])).output().unwrap();
+    let ok = Command::new(exe).args(args(&t, &["--date", "2026-12-17", "--git-name", "tester", "--git-email", "tester", "vault-safety"])).output().unwrap();
     assert_eq!(ok.status.code(), Some(0));
     assert_eq!(String::from_utf8(ok.stdout).unwrap().lines().count(), 1);
     let bad = Command::new(exe).args(args(&t, &["--date", "bad", "vault-safety"])).output().unwrap();
@@ -265,7 +265,7 @@ fn today_matches_the_system_clock() {
 fn an_empty_vault_is_copied_and_put_under_git_with_a_first_commit() {
     let t = Tmp::new();
     std::fs::create_dir_all(t.0.join("Empty")).unwrap();
-    let out = secure(&t.0.join("Empty"), &t.0.join("copies"), "2026-12-17", "tester", "tester@example.invalid").unwrap();
+    let out = secure(&t.0.join("Empty"), &t.0.join("copies"), "2026-12-17", "tester", "tester").unwrap();
     assert_eq!((out.files, out.bytes, out.git), (0, 0, "initialized"));
     assert!(Path::new(&out.copy).is_dir());
     assert_eq!(git_log_count(&t.0.join("Empty")), 1);
