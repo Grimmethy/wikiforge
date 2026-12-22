@@ -22,6 +22,7 @@
 //! page file missing or unreadable, heading missing). Exit 2: the call is wrong or the setup is (usage, a kind
 //! with no folder, registry unreadable or invalid). Every failure prints `{"ok":false,"error":<code>,...}`.
 
+use crate::unlinked::unlinked;
 use crate::resolver::{backlinks, backlinks_all, json_str, resolve, root_name_ok, ResolveError, Roots};
 use crate::validate::validate;
 use crate::{Kind, Registry, Slug};
@@ -36,7 +37,7 @@ use crate::vault;
 use std::fs;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] [--reader none|invited|owner] resolve <slug[#heading]> | backlinks <slug> | backlinks --page <kind>/<path> | backlinks --all | validate | propose [--batches <folder> --ledger <file>] | review|approve|change|apply|restore --batch <id> | auto-apply | status | registry-build --out <file> [--registry <earlier file>] | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder> | card --records <folder> | package-add <slug> --by <who> --reason <why> --note <sentence>|package-remove <slug>|package-load --source <where>|package-open <slug> --source <where>|package-cite <slug> --source <where>|package-report --packages <folder> --profession <id>; validate, propose and the batch commands keep the card records with --records <folder> [--old-callers <name,name>]";
+const USAGE: &str = "usage: wikilink --registry <file> --root <kind>=<folder> [--root ...] [--no-text] [--reader none|invited|owner] resolve <slug[#heading]> | backlinks <slug> | backlinks --page <kind>/<path> | backlinks --all | unlinked <slug> | unlinked --all | validate | propose [--batches <folder> --ledger <file>] | review|approve|change|apply|restore --batch <id> | auto-apply | status | registry-build --out <file> [--registry <earlier file>] | vault-safety --vault <folder> --copy-root <folder> [--date YYYY-MM-DD] | vault-status --vault <folder> --copy-root <folder> | card --records <folder> | package-add <slug> --by <who> --reason <why> --note <sentence>|package-remove <slug>|package-load --source <where>|package-open <slug> --source <where>|package-cite <slug> --source <where>|package-report --packages <folder> --profession <id>; validate, propose and the batch commands keep the card records with --records <folder> [--old-callers <name,name>]";
 
 fn fail(code: i32, error: &str, detail: &str) -> (i32, String) {
     (code, format!("{{\"ok\":false,\"error\":{},\"detail\":{}}}", json_str(error), json_str(detail)))
@@ -162,7 +163,7 @@ fn run_checked(args: &[String]) -> Result<(i32, String), (i32, String)> {
     }
     let (command, arg) = match o.words.as_slice() {
         [c] if c == "validate" || c == "propose" => (c.as_str(), ""),
-        [c] if c == "backlinks" && (o.page.is_some() || o.all) => (c.as_str(), ""),
+        [c] if (c == "backlinks" || c == "unlinked") && (o.page.is_some() || o.all) => (c.as_str(), ""),
         [c, a] if c != "validate" && c != "propose" => (c.as_str(), a.as_str()),
         _ => return Err(fail(2, "usage", USAGE)),
     };
@@ -224,8 +225,33 @@ fn run_checked(args: &[String]) -> Result<(i32, String), (i32, String)> {
             let bad = unreadable.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(",");
             Ok((0, format!("{{\"ok\":true,\"slug\":{},\"backlinks\":[{}],\"unreadable\":[{}]}}", json_str(canon.as_str()), list, bad)))
         }
+        "unlinked" => run_unlinked(&o, &reg, arg),
         other => Err(fail(2, "usage", &format!("{other} is not a command; {USAGE}"))),
     }
+}
+
+/// `unlinked <slug>` or `unlinked --all`: the pages that name a page in plain text without linking it. Without `--reader` nothing is held back
+/// (as `resolve` and `backlinks`); with `--reader none|invited` a mention written in a page that reader may not read is only counted.
+fn run_unlinked(o: &Options, reg: &Registry, arg: &str) -> Result<(i32, String), (i32, String)> {
+    if o.all == !arg.is_empty() || o.page.is_some() {
+        return Err(fail(2, "usage", "unlinked takes one of <slug> or --all"));
+    }
+    let reader = match &o.reader {
+        None => Reader::Owner,
+        Some(name) => Reader::parse(name).ok_or_else(|| fail(2, "usage", &format!("--reader {name}: expected none, invited or owner")))?,
+    };
+    if o.all {
+        return Ok((0, unlinked(reg, &o.roots, None, reader).to_json_all()));
+    }
+    let slug = match Slug::parse(arg) {
+        Ok(s) => s,
+        Err(_) => return Ok((2, ResolveError::BadLink(arg.to_string()).to_json())),
+    };
+    let canon = match reg.canonical(&slug) {
+        Some(c) => c,
+        None => return Ok((1, ResolveError::UnknownSlug(slug.as_str().to_string()).to_json())),
+    };
+    Ok((0, unlinked(reg, &o.roots, Some(&canon), reader).to_json_one(canon.as_str())))
 }
 
 /// `vault-safety` and `vault-status`: they need no registry, only the vault folder and the folder the copies go in.

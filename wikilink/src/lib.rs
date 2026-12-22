@@ -227,7 +227,7 @@ fn span_end(text: &str, from: usize, n: usize) -> Option<usize> {
 }
 
 /// `text` with every inline code span and fenced code block blanked to spaces (line ends kept), so offsets are unchanged.
-fn blank_code(text: &str) -> String {
+pub(crate) fn blank_code(text: &str) -> String {
     let b = text.as_bytes();
     let mut out = b.to_vec();
     let mut blank = |from: usize, to: usize| {
@@ -561,6 +561,7 @@ pub mod record_writer;
 pub mod registry_build;
 pub mod resolver;
 pub mod trust;
+pub mod unlinked;
 pub mod validate;
 pub mod vault;
 
