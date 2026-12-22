@@ -5,5 +5,5 @@ Back to the [[doc/index/wikiforge|repo map]].
 
 ## files
 
-- `scripts/start.sh` -- It is a bash script that starts WikiForge as a background Node.js process with PID and log file management.
+- `scripts/start.sh` -- Starts the WikiForge Node server as a background process with a PID file and log file.
 <!-- wiki-index:end -->

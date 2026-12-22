@@ -14,7 +14,7 @@ Back to the [[doc/index/wikiforge|repo map]].
 - `test/backlinks.test.js` -- Tests for extractOutgoingLinks, slugify, and buildBacklinkIndex functions in the backlinks module.
 - `test/categories.test.js` -- Tests for categoryForPage and buildCategoryIndex functions covering explicit categories, path fallbacks, date prefixes, and sorting.
 - `test/docs-plan-avoidance.test.js` -- It tests that two markdown files exist with required sections and references to code files.
-- `test/git-markdown-adapter.test.js` -- Tests GitMarkdownAdapter against a real git repo, verifying list, read, write, delete, revisions, and non-git fallback.
+- `test/git-markdown-adapter.test.js` -- Tests the GitMarkdownAdapter against a temporary git repository for CRUD operations.
 - `test/journal.test.js` -- Tests for dateForSlug and buildJournal functions with assertions on date extraction and journal grouping.
 - `test/pages.test.js` -- It contains Node.js tests for a pages module using a fake storage adapter.
 - `test/routes-categories-home-templates.test.js` -- Node test file verifying server endpoints for templates, categories, and home page creation.

@@ -7,7 +7,7 @@
 
 ## Areas
 
-- [[doc/index/wikiforge-root|./]] -- 8 files
+- [[doc/index/wikiforge-root|./]] -- 9 files
 - [[doc/index/wikiforge-docs|Docs/]] -- 2 files
 - [[doc/index/wikiforge-content-pipeline|content-pipeline/]] -- 8 files
 - [[doc/index/wikiforge-docs-2|docs/]] -- 2 files
@@ -22,7 +22,7 @@
 - [[doc/index/wikiforge-test|test/]] -- 15 files
 - [[doc/index/wikiforge-ui|ui/]] -- 4 files
 - [[doc/index/wikiforge-wikilink|wikilink/]] -- 3 files
-- [[doc/index/wikiforge-wikilink-src|wikilink/src/]] -- 18 files
-- [[doc/index/wikiforge-wikilink-tests|wikilink/tests/]] -- 21 files
+- [[doc/index/wikiforge-wikilink-src|wikilink/src/]] -- 19 files
+- [[doc/index/wikiforge-wikilink-tests|wikilink/tests/]] -- 22 files
 - [[doc/index/wikiforge-wikilink-tests-common|wikilink/tests/common/]] -- 1 file
 <!-- wiki-index:end -->
