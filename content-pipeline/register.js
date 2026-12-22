@@ -19,8 +19,18 @@ const { taskIdExistsInQueue } = require('agent-manager/src/task-sources.js');
 const { setWikiContentApply } = require('agent-manager/src/wiki-content-apply-route.js');
 const path = require('path');
 // spaces.json names folders relative to the folder that holds this repo, so no machine path is kept in it.
+// Spaces that must stay out of the repo live in a private file with the same shape.
+function privateSpaces() {
+  const file = process.env.WIKIFORGE_SPACES_FILE || path.join(require('os').homedir(), '.config', 'wikiforge', 'spaces.json');
+  try {
+    return JSON.parse(require('fs').readFileSync(file, 'utf8'));
+  } catch (err) {
+    if (err.code === 'ENOENT') return {};
+    throw err;
+  }
+}
 const REPOS_DIR = path.resolve(__dirname, '..', '..');
-const spaces = Object.fromEntries(Object.entries(require('./spaces.json')).map(([id, space]) => {
+const spaces = Object.fromEntries(Object.entries({ ...require('./spaces.json'), ...privateSpaces() }).map(([id, space]) => {
   const out = { ...space };
   for (const key of ['homePipelineDir', 'contentRepoRoot', 'sourcePool']) {
     if (out[key]) out[key] = path.resolve(REPOS_DIR, out[key]);
