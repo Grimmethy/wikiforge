@@ -14,6 +14,6 @@ Back to the [[doc/index/wikiforge|repo map]].
 - `content-pipeline/coverage-store.js` -- A module providing functions to read, check, and update a coverage.json file tracking transcript processing status.
 - `content-pipeline/home-gate.js` -- It exports an isHomePipeline function that checks if the current pipeline directory matches a space's home pipeline directory.
 - `content-pipeline/prompts.js` -- The file defines privacy and grounding rules plus two prompt functions for extracting wiki content from coaching call transcripts.
-- `content-pipeline/register.js` -- It registers transcript extraction and page promotion sources, dispatching wiki content apply calls to the appropriate handler.
-- `content-pipeline/spaces.json` -- A JSON object mapping propertyforager to a label, pipeline directory, content repository root, source pool, and eight categories.
+- `content-pipeline/register.js` -- Registers transcript-extract and page-promote sources for the agent-manager wiki content pipeline.
+- `content-pipeline/spaces.json` -- Contains an empty JSON object defining no spaces.
 <!-- wiki-index:end -->
