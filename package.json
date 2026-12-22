@@ -8,7 +8,7 @@
     "start": "node src/server.js",
     "test": "node --test test/*.test.js"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "dependencies": {
     "agent-manager": "file:../agent-manager"
   }

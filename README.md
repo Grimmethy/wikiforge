@@ -36,6 +36,43 @@ in the agent-manager brain dump this was scoped from):
   space's own front page, the RS-wiki-front-page pattern without needing a wiki-scale
   editor base to keep it current.
 
+## Quick start: the `wikilink` command
+
+`wikilink/` is a small Rust program with no dependencies. It resolves `[[wiki links]]` in any folder of markdown files and answers with one line of JSON. It works on its own, without the service.
+
+```sh
+git clone https://github.com/Grimmethy/wikiforge.git
+cd wikiforge
+cargo build --release --manifest-path wikilink/Cargo.toml
+W=wikilink/target/release/wikilink
+
+mkdir -p /tmp/notes
+printf '# Apples\n\nSee [[doc/pears]].\n' > /tmp/notes/apples.md
+printf '# Pears\n\nSweet.\n' > /tmp/notes/pears.md
+
+$W --root doc=/tmp/notes --out /tmp/notes.registry registry-build   # give every page a slug
+$W --registry /tmp/notes.registry --root doc=/tmp/notes resolve doc/pears   # the page and what links to it
+$W --registry /tmp/notes.registry --root doc=/tmp/notes validate   # find broken links
+```
+
+Every command is described in [wikilink/README.md](wikilink/README.md). Run `registry-build` again after adding or renaming pages.
+
+## Quick start: the wiki service
+
+Needs Node.js. The service expects [agent-manager](https://github.com/Grimmethy/agent-manager) cloned beside this folder (the `wikilink` command above does not).
+
+```sh
+git clone https://github.com/Grimmethy/agent-manager.git ../agent-manager
+npm ci
+npm start
+```
+
+`npm test` runs the tests; see [Running](#running) for the settings.
+
+## License
+
+[MIT](LICENSE).
+
 ## Layout
 
 ```

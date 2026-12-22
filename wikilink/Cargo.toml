@@ -3,6 +3,6 @@ name = "wikilink"
 version = "0.1.0"
 edition = "2021"
 description = "Wiki-link grammar, kind-prefixed unique slugs and a slug registry (one grammar for every caller)"
-license = "UNLICENSED"
+license = "MIT"
 
 [dependencies]
