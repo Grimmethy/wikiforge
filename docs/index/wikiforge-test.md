@@ -17,6 +17,7 @@ Back to the [[doc/index/wikiforge|repo map]].
 - `test/git-markdown-adapter.test.js` -- Tests the GitMarkdownAdapter against a temporary git repository for CRUD operations.
 - `test/journal.test.js` -- Tests for dateForSlug and buildJournal functions with assertions on date extraction and journal grouping.
 - `test/pages.test.js` -- It contains Node.js tests for a pages module using a fake storage adapter.
+- `test/propertyforager-wiki-tab.test.js` -- Tests for ensureTemplatesCached and fetchCategories functions with stubbed fetchJson and global helpers.
 - `test/routes-categories-home-templates.test.js` -- Node test file verifying server endpoints for templates, categories, and home page creation.
 - `test/secondbrain-tab.test.js` -- Node test file stubbing globals and asserting wikiforgeCategoryFor, wikiforgeDateFor, groupIntoCategories, and wikiforgeSlugify behavior.
 - `test/server.test.js` -- Tests verify healthz endpoint, CORS headers, and OPTIONS preflight handling for the server.

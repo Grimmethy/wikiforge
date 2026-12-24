@@ -19,7 +19,7 @@
 - [[doc/index/wikiforge-src-lane-routing|src/lane-routing/]] -- 5 files
 - [[doc/index/wikiforge-src-routes|src/routes/]] -- 4 files
 - [[doc/index/wikiforge-src-storage|src/storage/]] -- 2 files
-- [[doc/index/wikiforge-test|test/]] -- 15 files
+- [[doc/index/wikiforge-test|test/]] -- 16 files
 - [[doc/index/wikiforge-ui|ui/]] -- 4 files
 - [[doc/index/wikiforge-wikilink|wikilink/]] -- 3 files
 - [[doc/index/wikiforge-wikilink-src|wikilink/src/]] -- 19 files
