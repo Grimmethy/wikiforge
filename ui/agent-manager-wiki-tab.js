@@ -208,7 +208,9 @@
 
     const pageCount = categories.reduce((n, c) => n + c.pages.length, 0);
     const renderKey = `${pageCount}:${wikiforgeSelectedSlug}:${wikiforgeNewPageOpen}:${wikiforgeCreateError}`;
-    if (renderKey === wikiforgeLastRenderedKey && main.querySelector('.wikiforge-layout')) return;
+    // Only skip when THIS tab's own layout is still in #main: another tab (e.g. SecondBrain)
+    // also renders .wikiforge-layout, so a bare class check would keep its stale DOM.
+    if (renderKey === wikiforgeLastRenderedKey && main.querySelector('.wikiforge-layout[data-wikiforge-tab="agent-manager-wiki"]')) return;
     wikiforgeLastRenderedKey = renderKey;
 
     let detailHtml = '<div class="wikiforge-page-detail"><em>Select a page from the sidebar.</em></div>';
@@ -223,7 +225,7 @@
     }
 
     main.innerHTML = `
-      <div class="wikiforge-layout" style="display:flex;gap:16px;align-items:flex-start">
+      <div class="wikiforge-layout" data-wikiforge-tab="agent-manager-wiki" style="display:flex;gap:16px;align-items:flex-start">
         <div style="flex:0 0 280px;max-height:calc(100vh - 160px);overflow:auto">${renderSidebar(categories)}</div>
         <div style="flex:1;max-height:calc(100vh - 160px);overflow:auto">${detailHtml}</div>
       </div>`;

@@ -48,3 +48,52 @@ test('groupIntoCategories: groups and sorts, Uncategorized always last', () => {
 test('wikiforgeSlugify: matches the vault-friendly slug shape (lowercase, hyphenated, trimmed)', () => {
   assert.equal(wikiforgeSlugify('  My New Guide!! '), 'my-new-guide');
 });
+
+test('renderAgentManagerWikiTab: re-renders when another tab took over #main, and still skips when unchanged', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'agent-manager-wiki-tab.js'), 'utf8');
+  const main = {
+    innerHTML: '',
+    querySelector(sel) {
+      if (!sel.startsWith('.wikiforge-layout')) return null;
+      const m = /data-wikiforge-tab="([^"]+)"/.exec(sel);
+      if (m) return this.innerHTML.includes(`data-wikiforge-tab="${m[1]}"`) ? {} : null;
+      return this.innerHTML.includes('wikiforge-layout') ? {} : null;
+    },
+    querySelectorAll() { return []; },
+  };
+  const sandbox = {
+    console,
+    location: { hostname: 'localhost' },
+    document: { getElementById: (id) => (id === 'main' ? main : null) },
+    escapeHtml: (s) => String(s == null ? '' : s),
+    escapeAttr: (s) => String(s == null ? '' : s),
+    renderReportMarkdown: (s) => String(s == null ? '' : s),
+    registerPluginTabRenderer: (id, fn) => { sandbox.renderer = fn; },
+    fetchJson: async (url) => {
+      if (url.endsWith('/categories')) return [{ category: 'Pipeline', pages: [{ slug: 'Pipeline/a', title: 'A', fields: {} }] }];
+      if (url.endsWith('/templates')) return [];
+      throw new Error('unexpected ' + url);
+    },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(src, sandbox);
+  const render = sandbox.renderer;
+  assert.equal(typeof render, 'function');
+
+  await render();
+  assert.ok(main.innerHTML.includes('wikiforge-sidebar'));
+
+  // Same tab, nothing changed: the cached key still skips the re-render.
+  main.innerHTML += '<!--sentinel-->';
+  await render();
+  assert.ok(main.innerHTML.includes('<!--sentinel-->'), 'unchanged state must still skip');
+
+  // Another tab (SecondBrain) takes over #main, then the user comes back.
+  main.innerHTML = '<div class="wikiforge-layout" data-wikiforge-tab="secondbrain"><h3>SecondBrain</h3></div>';
+  await render();
+  assert.ok(main.innerHTML.includes('wikiforge-sidebar'), 'returning must re-render this tab');
+  assert.ok(!main.innerHTML.includes('SecondBrain'), 'no stale content from the other tab');
+});
