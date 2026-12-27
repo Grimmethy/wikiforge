@@ -12,7 +12,7 @@ Back to the [[doc/index/wikiforge|repo map]].
 
 - `wikilink/src/batch_actions.rs` -- It defines structs and functions to run wikilink approve or change commands and handle their output.
 - `wikilink/src/check_record.rs` -- It defines CheckRecord and BatchRecord structs, an enum, and a parse_check_record function for a key-value text format.
-- `wikilink/src/cli.rs` -- It defines a CLI with commands like resolve, backlinks, validate, propose, and package operations, plus argument parsing and usage documentation.
+- `wikilink/src/cli.rs` -- It defines a CLI with commands like resolve, backlinks, validate, propose, package-add, and package-remove, plus an Options struct and parse function.
 - `wikilink/src/history.rs` -- It defines an append-only history file format for tracking page additions, listings, openings, and citations per profession.
 - `wikilink/src/lib.rs` -- The file defines Rust types for wiki-link parsing including Slug, Kind, Target, and Link structs with associated parsing logic.
 - `wikilink/src/link_migration.rs` -- It defines a Proposal struct and propose function that generates deterministic link migration suggestions from a validate report.
