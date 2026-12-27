@@ -402,7 +402,14 @@ fn run_migrate(o: &Options) -> Result<(i32, String), (i32, String)> {
         let (events, _) = migrate::read_events(ledger);
         let mut done = Vec::new();
         for id in migrate::due_batches(folder, &events) {
-            let a = migrate::apply(&o.roots, folder, ledger, copy_root, &id, now).map_err(migrate_err)?;
+            let a = match migrate::apply(&o.roots, folder, ledger, copy_root, &id, now) {
+                Ok(a) => a,
+                Err(e) => {
+                    let (code, body) = migrate_err(e);
+                    done.push(format!("{{\"batch\":{},\"failed\":{}}}", json_str(&id), body));
+                    return Err((code, format!("{{\"ok\":false,\"applied\":[{}]}}", done.join(","))));
+                }
+            };
             done.push(format!("{{\"batch\":{},\"links\":{},\"pages\":{},\"copy\":{}}}", json_str(&id), a.links, a.pages, json_str(&a.copy)));
         }
         return Ok((0, format!("{{\"ok\":true,\"applied\":[{}]}}", done.join(","))));

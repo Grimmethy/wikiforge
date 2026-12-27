@@ -366,3 +366,75 @@ fn approving_a_batch_the_ledger_never_proposed_is_refused() {
     assert_eq!((code, ans.contains("not in the ledger")), (2, true), "{ans}");
     assert!(!read_events(&f.ledger).0.iter().any(|e| e.event == "approved"));
 }
+
+#[test]
+fn auto_apply_keeps_the_batch_already_applied_when_a_later_one_fails() {
+    let f = two_due_fixture();
+    // Corrupt the second batch file so its apply fails after the first succeeds.
+    std::fs::write(f.batches.join("b2.batch"), "nonsense\n").unwrap();
+    let args_v: Vec<String> = vec![
+        "--root".into(), format!("doc={}", f.t.0.join("docs").display()),
+        "--batches".into(), f.batches.display().to_string(),
+        "--ledger".into(), f.ledger.display().to_string(),
+        "--copy-root".into(), f.copies.display().to_string(),
+        "auto-apply".into(),
+    ];
+    let (code, ans) = run(&args_v);
+    assert_eq!(code, 1, "{ans}");
+    assert!(ans.contains("\"ok\":false"), "{ans}");
+    assert!(ans.contains("\"batch\":\"b1\",\"links\""), "{ans}");
+    assert!(ans.contains("\"batch\":\"b2\",\"failed\""), "{ans}");
+}
+
+#[test]
+fn auto_apply_reports_every_batch_when_all_apply() {
+    let f = two_due_fixture();
+    let (code, ans) = run(&args(&f, &["auto-apply"]));
+    assert_eq!(code, 0, "{ans}");
+    assert!(ans.contains("\"ok\":true"), "{ans}");
+    assert!(ans.contains("\"batch\":\"b1\",\"links\""), "{ans}");
+    assert!(ans.contains("\"batch\":\"b2\",\"links\""), "{ans}");
+}
+
+fn two_due_fixture() -> Fx {
+    let f = fixture();
+    let b1 = Batch {
+        id: "b1".into(),
+        basis: "x".into(),
+        proposals: vec![wikilink::propose::Proposal {
+            page: "docs/a.md".into(),
+            line: 2,
+            link: "[[doc/guide]]".into(),
+            reason: "only-page-of-that-name".into(),
+            proposed: Some("doc/x/guide".into()),
+            basis: "x".into(),
+            alternatives: Vec::new(),
+            before: Some("see [[doc/guide|the guide]] and [[doc/guide]]".into()),
+            after: Some("see [[doc/x/guide|the guide]] and [[doc/x/guide]]".into()),
+        }],
+    };
+    let b2 = Batch {
+        id: "b2".into(),
+        basis: "y".into(),
+        proposals: vec![wikilink::propose::Proposal {
+            page: "docs/b.md".into(),
+            line: 1,
+            link: "[[doc/guide#top]]".into(),
+            reason: "only-page-of-that-name".into(),
+            proposed: Some("doc/x/guide".into()),
+            basis: "y".into(),
+            alternatives: Vec::new(),
+            before: Some("[[doc/guide#top]]".into()),
+            after: Some("[[doc/x/guide#top]]".into()),
+        }],
+    };
+    save_batch(&f.batches, &b1).unwrap();
+    save_batch(&f.batches, &b2).unwrap();
+    for i in 0..3 {
+        append_event(&f.ledger, &ev(10 + i, "approved", &format!("old_x_{}", i), "x")).unwrap();
+        append_event(&f.ledger, &ev(20 + i, "approved", &format!("old_y_{}", i), "y")).unwrap();
+    }
+    append_event(&f.ledger, &ev(30, "proposed", "b1", "x")).unwrap();
+    append_event(&f.ledger, &ev(30, "proposed", "b2", "y")).unwrap();
+    f
+}
