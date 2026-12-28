@@ -45,6 +45,24 @@ test('groupIntoCategories: groups and sorts, Uncategorized always last', () => {
   assert.deepEqual(grouped.map((g) => g.category), ['Concepts', 'Pipeline', 'Uncategorized']);
 });
 
+test('groupIntoCategories: Uncategorized stays last even when a category sorts after it', () => {
+  const pages = [
+    { slug: 'no-signal', fields: {} },
+    { slug: 'Zebra/z', fields: {} },
+    { slug: 'Concepts/b', fields: {} },
+  ];
+  const grouped = groupIntoCategories(pages);
+  assert.deepEqual(grouped.map((g) => g.category), ['Concepts', 'Zebra', 'Uncategorized']);
+});
+
+test('wikiforgeCategoryFor: a date that is not a leading prefix is not Journal', () => {
+  assert.equal(wikiforgeCategoryFor({ slug: 'note-2026-09-26', fields: {} }), 'Uncategorized');
+});
+
+test('wikiforgeDateFor: a date embedded mid-segment is not extracted', () => {
+  assert.equal(wikiforgeDateFor('note-2026-09-26'), null);
+});
+
 test('wikiforgeSlugify: matches the vault-friendly slug shape (lowercase, hyphenated, trimmed)', () => {
   assert.equal(wikiforgeSlugify('  My New Guide!! '), 'my-new-guide');
 });
