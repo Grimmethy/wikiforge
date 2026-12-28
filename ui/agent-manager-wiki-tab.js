@@ -183,22 +183,56 @@
     return title.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   }
 
+  // Fills the module-level template cache once. A failed fetch is logged and caches an
+  // empty list, exactly as before.
+  async function ensureTemplatesLoaded(base) {
+    if (wikiforgeTemplatesCache) return;
+    try {
+      wikiforgeTemplatesCache = await fetchJson(`${base}/api/templates`);
+    } catch (e) {
+      console.error("Failed to fetch wikiforge templates:", e);
+      wikiforgeTemplatesCache = [];
+    }
+  }
+
+  // Fetch only, no DOM access. A rejection propagates to renderAgentManagerWikiTab,
+  // which keeps the fallback markup and the early return.
+  function loadCategories(base) {
+    return fetchJson(`${base}/api/spaces/${WIKIFORGE_SPACE_ID}/categories`);
+  }
+
+  // True when the render key is unchanged and the layout is already on screen. Otherwise
+  // records the key and returns false, matching the original compare-then-store order.
+  function shouldSkipRender(main, renderKey) {
+    if (renderKey === wikiforgeLastRenderedKey && main.querySelector('.wikiforge-layout')) return true;
+    wikiforgeLastRenderedKey = renderKey;
+    return false;
+  }
+
+  // Returns the detail-pane HTML for the selected page, or the placeholder when none is
+  // selected. A failed page fetch is logged and shown inline.
+  async function loadDetailHtml(base) {
+    if (!wikiforgeSelectedSlug) {
+      return '<div class="wikiforge-page-detail"><em>Select a page from the sidebar.</em></div>';
+    }
+    try {
+      const page = await fetchJson(`${base}/api/spaces/${WIKIFORGE_SPACE_ID}/pages/${encodeURIComponent(wikiforgeSelectedSlug)}`);
+      return renderPageDetail(page);
+    } catch (e) {
+      console.error("wikiforge: failed to load page detail", { slug: wikiforgeSelectedSlug, spaceId: WIKIFORGE_SPACE_ID }, e);
+      return `<div class="wikiforge-page-detail"><em>Could not load page: ${escapeHtml(e.message)}</em></div>`;
+    }
+  }
+
   async function renderAgentManagerWikiTab() {
     const main = document.getElementById('main');
     const base = wikiforgeBaseUrl();
 
-    if (!wikiforgeTemplatesCache) {
-      try {
-        wikiforgeTemplatesCache = await fetchJson(`${base}/api/templates`);
-      } catch (e) {
-        console.error("Failed to fetch wikiforge templates:", e);
-        wikiforgeTemplatesCache = [];
-      }
-    }
+    await ensureTemplatesLoaded(base);
 
     let categories;
     try {
-      categories = await fetchJson(`${base}/api/spaces/${WIKIFORGE_SPACE_ID}/categories`);
+      categories = await loadCategories(base);
     } catch (e) {
       main.innerHTML = `<div class="wikiforge-layout"><h3>Agent Manager Wiki</h3>
         <p>Could not reach WikiForge at <code>${escapeHtml(base)}</code>: ${escapeHtml(e.message)}</p>
@@ -208,19 +242,9 @@
 
     const pageCount = categories.reduce((n, c) => n + c.pages.length, 0);
     const renderKey = `${pageCount}:${wikiforgeSelectedSlug}:${wikiforgeNewPageOpen}:${wikiforgeCreateError}`;
-    if (renderKey === wikiforgeLastRenderedKey && main.querySelector('.wikiforge-layout')) return;
-    wikiforgeLastRenderedKey = renderKey;
+    if (shouldSkipRender(main, renderKey)) return;
 
-    let detailHtml = '<div class="wikiforge-page-detail"><em>Select a page from the sidebar.</em></div>';
-    if (wikiforgeSelectedSlug) {
-      try {
-        const page = await fetchJson(`${base}/api/spaces/${WIKIFORGE_SPACE_ID}/pages/${encodeURIComponent(wikiforgeSelectedSlug)}`);
-        detailHtml = renderPageDetail(page);
-      } catch (e) {
-        console.error("wikiforge: failed to load page detail", { slug: wikiforgeSelectedSlug, spaceId: WIKIFORGE_SPACE_ID }, e);
-        detailHtml = `<div class="wikiforge-page-detail"><em>Could not load page: ${escapeHtml(e.message)}</em></div>`;
-      }
-    }
+    const detailHtml = await loadDetailHtml(base);
 
     main.innerHTML = `
       <div class="wikiforge-layout" style="display:flex;gap:16px;align-items:flex-start">
