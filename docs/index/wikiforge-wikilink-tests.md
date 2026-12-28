@@ -26,7 +26,7 @@ Back to the [[doc/index/wikiforge|repo map]].
 - `wikilink/tests/cli.rs` -- It contains Rust test functions for the wikilink CLI covering resolve, backlinks, error codes, and binary execution.
 - `wikilink/tests/code_skip.rs` -- A Rust test file verifying that wikilink ignores links inside code spans and fenced blocks.
 - `wikilink/tests/history.rs` -- Tests for wikilink history module covering event recording, validation, and error handling.
-- `wikilink/tests/migrate.rs` -- It contains Rust test code for a wikilink migration module.
+- `wikilink/tests/migrate.rs` -- It contains Rust tests for batch creation, persistence, ledger handling, and application logic.
 - `wikilink/tests/package.rs` -- A Rust test file defining test cases for wikilink package operations using a World helper.
 - `wikilink/tests/propose.rs` -- It defines Rust tests for wikilink proposal logic and a partial test function.
 - `wikilink/tests/record_writer.rs` -- It contains Rust tests for a check record writer function with various scenarios.
