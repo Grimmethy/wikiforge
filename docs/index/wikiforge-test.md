@@ -10,7 +10,7 @@ Back to the [[doc/index/wikiforge|repo map]].
 
 ## other
 
-- `test/agent-manager-wiki-tab.test.js` -- Tests wikiforgeCategoryFor, wikiforgeDateFor, wikiforgeSlugify, groupIntoCategories, and renderAgentManagerWikiTab behaviors.
+- `test/agent-manager-wiki-tab.test.js` -- Tests wikiforgeCategoryFor, wikiforgeDateFor, wikiforgeSlugify, groupIntoCategories, and renderAgentManagerWikiTab.
 - `test/backlinks.test.js` -- Tests for extractOutgoingLinks, slugify, and buildBacklinkIndex functions in the backlinks module.
 - `test/categories.test.js` -- Tests for categoryForPage and buildCategoryIndex functions covering explicit categories, path fallbacks, date prefixes, and sorting.
 - `test/docs-plan-avoidance.test.js` -- It tests that two markdown files exist with required sections and references to code files.
