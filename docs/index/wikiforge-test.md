@@ -10,7 +10,7 @@ Back to the [[doc/index/wikiforge|repo map]].
 
 ## other
 
-- `test/agent-manager-wiki-tab.test.js` -- Tests wikiforgeCategoryFor, wikiforgeDateFor, wikiforgeSlugify, groupIntoCategories, and renderAgentManagerWikiTab behaviors.
+- `test/agent-manager-wiki-tab.test.js` -- Tests wikiforgeCategoryFor, wikiforgeDateFor, wikiforgeSlugify, groupIntoCategories, and renderAgentManagerWikiTab.
 - `test/backlinks.test.js` -- Tests for extractOutgoingLinks, slugify, and buildBacklinkIndex functions in the backlinks module.
 - `test/categories.test.js` -- Tests for categoryForPage and buildCategoryIndex functions covering explicit categories, path fallbacks, date prefixes, and sorting.
 - `test/docs-plan-avoidance.test.js` -- It tests that two markdown files exist with required sections and references to code files.
@@ -23,5 +23,6 @@ Back to the [[doc/index/wikiforge|repo map]].
 - `test/server.test.js` -- Tests verify healthz endpoint, CORS headers, and OPTIONS preflight handling for the server.
 - `test/share-tokens.test.js` -- It tests ShareTokenStore methods for issuing, resolving, revoking, and persisting share tokens.
 - `test/templates.test.js` -- It contains Node.js tests for listTemplates, getTemplate, and renderTemplate functions.
+- `test/wikiforge-wiki-tab.test.js` -- Tests for wikiforgeCategoryFor, wikiforgeDateFor, groupIntoCategories, and wikiforgeSlugify helpers.
 - `test/wikilink-caller.test.js` -- The file defines a test setup function and test cases for a wikilink caller module.
 <!-- wiki-index:end -->
