@@ -23,5 +23,6 @@ Back to the [[doc/index/wikiforge|repo map]].
 - `test/server.test.js` -- Tests verify healthz endpoint, CORS headers, and OPTIONS preflight handling for the server.
 - `test/share-tokens.test.js` -- It tests ShareTokenStore methods for issuing, resolving, revoking, and persisting share tokens.
 - `test/templates.test.js` -- It contains Node.js tests for listTemplates, getTemplate, and renderTemplate functions.
+- `test/wikiforge-wiki-tab.test.js` -- Tests for wikiforgeCategoryFor, wikiforgeDateFor, groupIntoCategories, and wikiforgeSlugify helpers.
 - `test/wikilink-caller.test.js` -- The file defines a test setup function and test cases for a wikilink caller module.
 <!-- wiki-index:end -->
