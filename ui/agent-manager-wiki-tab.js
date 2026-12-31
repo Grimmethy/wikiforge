@@ -37,6 +37,7 @@
   let wikiforgeTemplatesCache = null;
   let wikiforgeNewPageOpen = false;
   let wikiforgeCreateError = null;
+  let wikiforgeTemplatesError = null;
 
   // Mirrors src/categories.js's categoryForPage exactly (see that file for the real-
   // vault reasoning: an explicit fields.category wins, else the top-level path
@@ -137,11 +138,15 @@
     const templates = wikiforgeTemplatesCache || [];
     const options = templates.map((t) => `<option value="${escapeAttr(t.id)}" title="${escapeAttr(t.description)}">${escapeHtml(t.label)}</option>`).join('');
     const errorHtml = wikiforgeCreateError ? `<div class="wikiforge-error">${escapeHtml(wikiforgeCreateError)}</div>` : '';
+    const templatesErrorHtml = wikiforgeTemplatesError
+      ? `<div class="wikiforge-error">${escapeHtml(wikiforgeTemplatesError)} <button type="button" data-wikiforge-retry-templates>Retry</button></div>`
+      : '';
     return `
       <form class="wikiforge-new-page-form" data-wikiforge-new-page-form>
         <label>Template <select name="templateId">${options}</select></label>
         <label>Title <input name="title" type="text" placeholder="Page title" required></label>
         <label>Slug <input name="slug" type="text" placeholder="folder/my-page-slug" required></label>
+        ${templatesErrorHtml}
         ${errorHtml}
         <button type="submit">Create</button>
         <button type="button" data-wikiforge-cancel-new-page>Cancel</button>
@@ -189,10 +194,14 @@
 
     if (!wikiforgeTemplatesCache) {
       try {
-        wikiforgeTemplatesCache = await fetchJson(`${base}/api/templates`);
+        const fetched = await fetchJson(`${base}/api/templates`);
+        if (!Array.isArray(fetched)) throw new Error('templates response was not a list');
+        wikiforgeTemplatesCache = fetched;
+        wikiforgeTemplatesError = null;
       } catch (e) {
         console.error("Failed to fetch wikiforge templates:", e);
-        wikiforgeTemplatesCache = [];
+        wikiforgeTemplatesCache = null;
+        wikiforgeTemplatesError = "Couldn't load templates";
       }
     }
 
@@ -252,6 +261,14 @@
       newPageBtn.onclick = () => {
         wikiforgeNewPageOpen = true;
         wikiforgeCreateError = null;
+        wikiforgeLastRenderedKey = null;
+        renderAgentManagerWikiTab();
+      };
+    }
+    const retryTemplatesBtn = main.querySelector('[data-wikiforge-retry-templates]');
+    if (retryTemplatesBtn) {
+      retryTemplatesBtn.onclick = () => {
+        wikiforgeTemplatesError = null;
         wikiforgeLastRenderedKey = null;
         renderAgentManagerWikiTab();
       };

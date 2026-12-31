@@ -191,7 +191,7 @@
       try {
         wikiforgeTemplatesCache = await fetchJson(`${base}/api/templates`);
       } catch (e) {
-        wikiforgeTemplatesCache = [];
+        wikiforgeTemplatesCache = null;
       }
     }
 

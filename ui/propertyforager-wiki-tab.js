@@ -191,7 +191,7 @@
         wikiforgeTemplatesCache = await fetchJson(`${base}/api/templates`);
       } catch (e) {
         console.warn('wikiforge: failed to load templates, using empty list', e);
-        wikiforgeTemplatesCache = [];
+        wikiforgeTemplatesCache = null;
       }
     }
   }
