@@ -30,7 +30,9 @@ fn the_level_is_read_from_the_front_matter_and_anything_else_is_closed_and_unmar
     assert_eq!(trust_of("---\ntrust: public\n---\n"), (Trust::Closed, false));
     assert_eq!(trust_of("---\ntrust:\n---\n"), (Trust::Closed, false));
     assert_eq!(trust_of(""), (Trust::Closed, false));
-    assert_eq!(trust_of("---\ntrust: open\n"), (Trust::Open, true), "an unclosed block still reads to the end");
+    assert_eq!(trust_of("---\ntrust: open\n"), (Trust::Closed, false), "an unclosed block is closed");
+    assert_eq!(trust_of("---\n# Title\ntrust: open\n\nbody\n"), (Trust::Closed, false), "a body line after an unclosed block is not a level");
+    assert_eq!(trust_of("---\ntitle: x\n---\n\ntrust: open\n"), (Trust::Closed, false), "a body line after a closed block is not a level");
 }
 
 #[test]

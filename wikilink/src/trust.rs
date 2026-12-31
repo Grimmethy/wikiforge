@@ -59,10 +59,11 @@ pub fn trust_of(text: &str) -> (Trust, bool) {
     if lines.next().map(|l| l.trim_end()) != Some("---") {
         return (Trust::Closed, false);
     }
-    for line in lines {
-        if line.trim_end() == "---" {
-            break;
-        }
+    let rest: Vec<&str> = lines.collect();
+    let Some(end) = rest.iter().position(|l| l.trim_end() == "---") else {
+        return (Trust::Closed, false);
+    };
+    for line in &rest[..end] {
         if let Some((key, value)) = line.split_once(':') {
             if key.trim().eq_ignore_ascii_case("trust") {
                 return match value.trim().trim_matches(['"', '\'']).to_ascii_lowercase().as_str() {
