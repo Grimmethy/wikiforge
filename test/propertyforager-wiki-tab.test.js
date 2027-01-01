@@ -230,3 +230,91 @@ test('ensureTemplatesCached: a successful fetch makes no console.warn or console
   assert.equal(warnCalls.length, 0);
   assert.equal(errorCalls.length, 0);
 });
+
+test('render: categories error writes the original panel markup via renderCategoriesError', async () => {
+  let render = null;
+  loadFresh((id, fn) => { render = fn; });
+  const main = { innerHTML: '', querySelectorAll: () => [], querySelector: () => null };
+  global.document = { getElementById: () => main };
+  global.location = { hostname: 'localhost' };
+  global.fetchJson = async (url) => {
+    if (url.endsWith('/api/templates')) return [];
+    if (url.endsWith('/categories')) throw new Error('boom');
+    throw new Error('unexpected url ' + url);
+  };
+  try {
+    await render();
+  } finally {
+    delete global.document;
+    delete global.location;
+  }
+  assert.equal(
+    main.innerHTML,
+    '<div class="wikiforge-layout"><h3>PropertyForager Wiki</h3>\n' +
+    '        <p>Could not reach WikiForge at <code>http://localhost:7421</code>: boom</p>\n' +
+    '        <p>Start it with: <code>scripts/start.sh</code> from the wikiforge repo.</p></div>',
+  );
+});
+
+test('render: second call with unchanged state returns early without rewriting the panel', async () => {
+  let render = null;
+  loadFresh((id, fn) => { render = fn; });
+  let writes = 0;
+  let html = '';
+  const main = {
+    get innerHTML() { return html; },
+    set innerHTML(v) { writes++; html = v; },
+    querySelectorAll: () => [],
+    querySelector: (sel) => (sel === '.wikiforge-layout' && html.includes('wikiforge-layout') ? {} : null),
+  };
+  global.document = { getElementById: () => main };
+  global.location = { hostname: 'localhost' };
+  global.fetchJson = async (url) => {
+    if (url.endsWith('/api/templates')) return [];
+    if (url.endsWith('/categories')) return [{ category: 'Guides', pages: [{ slug: 'g1' }] }];
+    throw new Error('unexpected url ' + url);
+  };
+  try {
+    await render();
+    assert.equal(writes, 1);
+    await render();
+    assert.equal(writes, 1, `unchanged key should return early, got ${writes} writes`);
+  } finally {
+    delete global.document;
+    delete global.location;
+  }
+});
+
+test('computeRenderKey: re-renders only when the page total across categories changes', async () => {
+  let render = null;
+  loadFresh((id, fn) => { render = fn; });
+  let writes = 0;
+  let html = '';
+  let cats = [{ category: 'A', pages: [{ slug: 'a1' }, { slug: 'a2' }] }, { category: 'B', pages: [{ slug: 'b1' }] }];
+  const main = {
+    get innerHTML() { return html; },
+    set innerHTML(v) { writes++; html = v; },
+    querySelectorAll: () => [],
+    querySelector: (sel) => (sel === '.wikiforge-layout' && html.includes('wikiforge-layout') ? {} : null),
+  };
+  global.document = { getElementById: () => main };
+  global.location = { hostname: 'localhost' };
+  global.fetchJson = async (url) => {
+    if (url.endsWith('/api/templates')) return [];
+    if (url.endsWith('/categories')) return cats;
+    throw new Error('unexpected url ' + url);
+  };
+  try {
+    await render();
+    assert.equal(writes, 1);
+    cats = [{ category: 'A', pages: [{ slug: 'a1' }] }, { category: 'B', pages: [{ slug: 'b1' }, { slug: 'b2' }] }];
+    await render();
+    assert.equal(writes, 1, 'same 3-page total across categories should keep the key and return early');
+    cats = [{ category: 'A', pages: [{ slug: 'a1' }, { slug: 'a2' }, { slug: 'a3' }, { slug: 'a4' }] }, { category: 'B', pages: [{ slug: 'b1' }] }];
+    await render();
+    assert.equal(writes, 2, 'a 5-page total should change the key and re-render');
+  } finally {
+    delete global.document;
+    delete global.location;
+  }
+});

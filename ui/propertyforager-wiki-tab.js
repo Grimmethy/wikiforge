@@ -200,6 +200,17 @@
     return await fetchJson(`${base}/api/spaces/${WIKIFORGE_SPACE_ID}/categories`);
   }
 
+  function renderCategoriesError(main, base, message) {
+    main.innerHTML = `<div class="wikiforge-layout"><h3>PropertyForager Wiki</h3>
+        <p>Could not reach WikiForge at <code>${escapeHtml(base)}</code>: ${escapeHtml(message)}</p>
+        <p>Start it with: <code>scripts/start.sh</code> from the wikiforge repo.</p></div>`;
+  }
+
+  function computeRenderKey(categories, selectedSlug, newPageOpen, createError) {
+    const pageCount = categories.reduce((n, c) => n + c.pages.length, 0);
+    return `${pageCount}:${selectedSlug}:${newPageOpen}:${createError}`;
+  }
+
   async function renderPropertyForagerWikiTab() {
     const main = document.getElementById('main');
     const base = wikiforgeBaseUrl();
@@ -210,14 +221,11 @@
     try {
       categories = await fetchCategories(base);
     } catch (e) {
-      main.innerHTML = `<div class="wikiforge-layout"><h3>PropertyForager Wiki</h3>
-        <p>Could not reach WikiForge at <code>${escapeHtml(base)}</code>: ${escapeHtml(e.message)}</p>
-        <p>Start it with: <code>scripts/start.sh</code> from the wikiforge repo.</p></div>`;
+      renderCategoriesError(main, base, e.message);
       return;
     }
 
-    const pageCount = categories.reduce((n, c) => n + c.pages.length, 0);
-    const renderKey = `${pageCount}:${wikiforgeSelectedSlug}:${wikiforgeNewPageOpen}:${wikiforgeCreateError}`;
+    const renderKey = computeRenderKey(categories, wikiforgeSelectedSlug, wikiforgeNewPageOpen, wikiforgeCreateError);
     if (renderKey === wikiforgeLastRenderedKey && main.querySelector('.wikiforge-layout')) return;
     wikiforgeLastRenderedKey = renderKey;
 
