@@ -53,27 +53,32 @@ impl Reader {
 }
 
 /// The trust level written in the page's leading `---` block, and whether one was written at all. No block, no `trust:` line or a value that is
-/// not open, invite or closed (case ignored) gives `(Closed, false)`.
+/// not open, invite or closed (case ignored) gives `(Closed, false)`. A block with no closing `---` is closed too: a `trust:` line in the
+/// body below it is never read as the level.
 pub fn trust_of(text: &str) -> (Trust, bool) {
     let mut lines = text.lines();
     if lines.next().map(|l| l.trim_end()) != Some("---") {
         return (Trust::Closed, false);
     }
+    let mut found: Option<(Trust, bool)> = None;
     for line in lines {
         if line.trim_end() == "---" {
-            break;
+            return found.unwrap_or((Trust::Closed, false));
         }
-        if let Some((key, value)) = line.split_once(':') {
-            if key.trim().eq_ignore_ascii_case("trust") {
-                return match value.trim().trim_matches(['"', '\'']).to_ascii_lowercase().as_str() {
-                    "open" => (Trust::Open, true),
-                    "invite" => (Trust::Invite, true),
-                    "closed" => (Trust::Closed, true),
-                    _ => (Trust::Closed, false),
-                };
+        if found.is_none() {
+            if let Some((key, value)) = line.split_once(':') {
+                if key.trim().eq_ignore_ascii_case("trust") {
+                    found = Some(match value.trim().trim_matches(['"', '\'']).to_ascii_lowercase().as_str() {
+                        "open" => (Trust::Open, true),
+                        "invite" => (Trust::Invite, true),
+                        "closed" => (Trust::Closed, true),
+                        _ => (Trust::Closed, false),
+                    });
+                }
             }
         }
     }
+    // No closing `---`: the block never ended, so the page has no level.
     (Trust::Closed, false)
 }
 
