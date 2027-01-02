@@ -262,3 +262,48 @@ fn the_validator_does_not_judge_the_aliases_of_a_page_the_registry_does_not_know
     let report = validate(&Registry::new(), &roots(&t));
     assert!(report.alias_clashes.is_empty());
 }
+
+#[test]
+fn registry_build_keeps_an_alias_in_each_front_matter_form() {
+    let t = Tmp::new();
+    t.write("docs/flow.md", "---\naliases: [Flow Alpha, Flow Beta]\n---\n# Flow\n");
+    t.write("docs/comma.md", "---\naliases: Comma Alpha, Comma Beta\n---\n# Comma\n");
+    t.write("docs/dash.md", "---\naliases:\n- Dash Alpha\n- Dash Beta\n---\n# Dash\n");
+    let built = build(&roots(&t), None);
+    for (alias, page) in [
+        ("doc/flow-alpha", "doc/flow.md"),
+        ("doc/flow-beta", "doc/flow.md"),
+        ("doc/comma-alpha", "doc/comma.md"),
+        ("doc/comma-beta", "doc/comma.md"),
+        ("doc/dash-alpha", "doc/dash.md"),
+        ("doc/dash-beta", "doc/dash.md"),
+    ] {
+        assert!(built.aliases.contains(&(alias.to_string(), page.to_string())), "{alias}: {:?}", built.aliases);
+    }
+    assert!(built.alias_clashes.is_empty());
+}
+
+#[test]
+fn a_bracket_link_by_an_alias_answers_the_real_slug_and_the_slug_stays_put() {
+    let t = Tmp::new();
+    t.write("docs/plain.md", "# Plain\n");
+    let r = roots(&t);
+    let before = build(&r, None).registry;
+    assert_eq!(before.slug_of("doc/plain.md"), Some(&slug("doc/plain")));
+    t.write("docs/plain.md", "---\naliases: [Simple Name]\n---\n# Plain\n");
+    let user = t.write("docs/user.md", "see [[Simple Name]]\n");
+    let after = build(&r, Some(&before)).registry;
+    assert_eq!(after.slug_of("doc/plain.md"), Some(&slug("doc/plain")), "slug unchanged after adding an alias");
+    let text = std::fs::read_to_string(&user).unwrap();
+    let start = text.find("[[").unwrap() + 2;
+    let end = start + text[start..].find("]]").unwrap();
+    let target = &text[start..end];
+    assert_eq!(target, "Simple Name");
+    let from_link = resolve(&after, &r, target).unwrap();
+    let from_alias = resolve(&after, &r, "Simple Name").unwrap();
+    assert_eq!(from_link.slug, "doc/plain");
+    assert_eq!(from_alias.slug, "doc/plain");
+    assert_eq!(from_link.requested, target);
+    let report = validate(&after, &r);
+    assert!(report.unresolved.is_empty() && report.dangling.is_empty());
+}
