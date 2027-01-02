@@ -28,6 +28,19 @@ fn aliases_are_read_from_the_front_matter_in_each_written_form() {
 }
 
 #[test]
+fn a_block_list_of_quoted_aliases_is_read_and_each_resolves_to_its_page() {
+    assert_eq!(front_aliases("---\naliases:\n  - \"Quoted One\"\n  - 'Quoted Two'\n---\n# Q\n"), vec!["Quoted One", "Quoted Two"]);
+    let t = Tmp::new();
+    t.write("docs/quoted-page.md", "---\naliases:\n  - \"Quoted One\"\n  - 'Quoted Two'\n---\n# Quoted page\nbody\n");
+    let r = roots(&t);
+    let reg = build(&r, None).registry;
+    for link in ["Quoted One", "Quoted Two", "doc/quoted-one"] {
+        let got = resolve(&reg, &r, link).unwrap_or_else(|e| panic!("{link}: {}", e.to_json()));
+        assert_eq!(got.slug, "doc/quoted-page", "{link}");
+    }
+}
+
+#[test]
 fn only_a_closed_leading_front_matter_block_counts() {
     assert!(front_aliases("# T\naliases: [x]\n").is_empty());
     assert!(front_aliases("text\n---\naliases: [x]\n---\n").is_empty());
